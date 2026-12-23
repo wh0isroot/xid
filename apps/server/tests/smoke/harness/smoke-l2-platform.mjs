@@ -2,6 +2,7 @@
 
 import { argon2id } from '@noble/hashes/argon2.js'
 import { d1 } from './local-d1.mjs'
+import { verifyIdTokenSigning } from './id-token-signing.mjs'
 import { trimTrailingSlashes } from '../../../../../tests/helpers/url.mjs'
 
 const DEFAULT_BASE_URL = 'http://localhost:5173'
@@ -523,6 +524,8 @@ async function verifyMfaSelfService(cookie, fixture) {
   if (!backupFactor) throw new Error(`mfa factors missing backup codes: ${afterFactors.text}`)
   printResult('PASS', 'mfa factors list backup code batch', `http=${afterFactors.res.status}`)
 
+  await verifyIdTokenSigning({ baseUrl, cookie, stepUpCookie, fixture })
+  printResult('PASS', 'OIDC signing, profile scope, refresh, key rotation and rollback')
   await cleanupMfaSelfServiceFixture(fixture)
 }
 

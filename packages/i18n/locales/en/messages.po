@@ -987,8 +987,8 @@ msgid "{shownCount} of {allCount} users"
 msgstr "{shownCount} of {allCount} users"
 
 #: apps/console/src/routes/platform/PlatformSettings.tsx
-msgid "{signingAlg} keys that sign every token on {domain}. A new key is published automatically every 90 days; making it the active key is up to you, after apps have refreshed their key cache (1 hour)."
-msgstr "{signingAlg} keys that sign every token on {domain}. A new key is published automatically every 90 days; making it the active key is up to you, after apps have refreshed their key cache (1 hour)."
+msgid "{signingAlg} is the default on {domain}. Apps can use RS256 for ID tokens. After 90 days, a replacement is published for each active key. You decide when to activate it."
+msgstr "{signingAlg} is the default on {domain}. Apps can use RS256 for ID tokens. After 90 days, a replacement is published for each active key. You decide when to activate it."
 
 #: apps/console/src/routes/platform/PlatformAnnouncements.tsx
 msgid "{start} to {end}"
@@ -2233,6 +2233,10 @@ msgstr "Affected right away"
 #: apps/console/src/routes/users/UserFilterBar.tsx
 msgid "after {0}"
 msgstr "after {0}"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "After activation, apps can use {alg} for ID tokens. Existing apps keep their current settings."
+msgstr "After activation, apps can use {alg} for ID tokens. Existing apps keep their current settings."
 
 #: apps/console/src/routes/applications/app-protocol-sections.tsx
 msgid "After sign-out, return to"
@@ -7461,9 +7465,22 @@ msgstr "I saved these codes somewhere safe"
 msgid "I saved this key somewhere safe"
 msgstr "I saved this key somewhere safe"
 
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "ID token settings saved"
+msgstr "ID token settings saved"
+
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "ID token signature or claims validation failed"
 msgstr "ID token signature or claims validation failed"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+#: apps/console/src/routes/applications/ApplicationDetail.tsx
+msgid "ID tokens"
+msgstr "ID tokens"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "ID tokens only"
+msgstr "ID tokens only"
 
 #: apps/console/src/routes/platform/StatusIncidentDetail.tsx
 #: apps/site/src/lib/site-shell-messages.ts
@@ -7708,6 +7725,10 @@ msgstr "Incident \"{title}\" is still open"
 msgid "Incident history"
 msgstr "Incident history"
 
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Include preferred_username"
+msgstr "Include preferred_username"
+
 #: apps/console/src/routes/users/CreateUserDialog.tsx
 msgid "Include the country code, for example +1 415 555 0100."
 msgstr "Include the country code, for example +1 415 555 0100."
@@ -7719,6 +7740,10 @@ msgstr "Include the session ID (sid) in the logout token"
 #: apps/site/src/lib/pricing-surface.ts
 msgid "Included"
 msgstr "Included"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Includes the account username only when the user grants the profile scope. The subject (sub) stays the same."
+msgstr "Includes the account username only when the user grants the profile scope. The subject (sub) stays the same."
 
 #: apps/console/src/routes/platform/PlatformAnnouncements.tsx
 msgid "Information"
@@ -9442,6 +9467,10 @@ msgstr "Never"
 msgid "Never signed in"
 msgstr "Never signed in"
 
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "New {alg} tokens use {kid}. The previous key {previousKid} stays in JWKS until its tokens expire."
+msgstr "New {alg} tokens use {kid}. The previous key {previousKid} stays in JWKS until its tokens expire."
+
 #: apps/console/src/routes/org/OrgAuthPolicy.tsx
 msgid "New accounts allowed"
 msgstr "New accounts allowed"
@@ -9494,14 +9523,6 @@ msgstr "New to {org}?"
 #: apps/console/src/routes/org/BrandPreview.tsx
 msgid "New to {orgName}?"
 msgstr "New to {orgName}?"
-
-#: apps/console/src/routes/platform/SigningKeysSection.tsx
-msgid "New tokens are signed with {kid} right away."
-msgstr "New tokens are signed with {kid} right away."
-
-#: apps/console/src/routes/platform/SigningKeysSection.tsx
-msgid "New tokens are signed with {kid} right away. {previousKid} keeps verifying the tokens it already signed until they expire, then leaves JWKS."
-msgstr "New tokens are signed with {kid} right away. {previousKid} keeps verifying the tokens it already signed until they expire, then leaves JWKS."
 
 #: apps/console/src/routes/org/WebhookDetail.tsx
 msgid "Newest first, {pageSize} per page."
@@ -10585,6 +10606,10 @@ msgstr "Only the events you pick are sent to this endpoint."
 #: apps/console/src/components/PlatformOrganizationPicker.tsx
 msgid "Only the first matches are listed. Refine the search to narrow them."
 msgstr "Only the first matches are listed. Refine the search to narrow them."
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Only the public key appears in JWKS. After one hour you can activate it for apps using RS256. The default key stays active."
+msgstr "Only the public key appears in JWKS. After one hour you can activate it for apps using RS256. The default key stays active."
 
 #: apps/server/src/routes/consent/index.tsx
 msgid "Only you decide what {app} can see."
@@ -12096,6 +12121,18 @@ msgstr "Public organization view"
 msgid "Publish"
 msgstr "Publish"
 
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Publish a new RS256 key?"
+msgstr "Publish a new RS256 key?"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Publish key"
+msgstr "Publish key"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Publish new RS256 key…"
+msgstr "Publish new RS256 key…"
+
 #: apps/console/src/routes/org/OrgBranding.tsx
 msgid "Published {published} by {name}. Nothing unpublished."
 msgstr "Published {published} by {name}. Nothing unpublished."
@@ -13414,6 +13451,10 @@ msgstr "Routing"
 msgid "RP-initiated logout with registered post logout redirects."
 msgstr "RP-initiated logout with registered post logout redirects."
 
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "RS256 public key published"
+msgstr "RS256 public key published"
+
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Ruby"
 msgstr "Ruby"
@@ -13603,6 +13644,10 @@ msgstr "Save events"
 #: apps/console/src/routes/applications/app-protocol-sections.tsx
 msgid "Save grants and tokens"
 msgstr "Save grants and tokens"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Save ID token settings"
+msgstr "Save ID token settings"
 
 #: apps/server/src/routes/account/PasskeyDialogs.tsx
 msgid "Save name"
@@ -14964,6 +15009,10 @@ msgstr "Signed webhooks, hash-chained audit log"
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "signIn(options?) runs the full redirect flow; handleRedirect(url) processes a deep-link callback; signInState reports idle, pending, complete, cancelled, or error"
 msgstr "signIn(options?) runs the full redirect flow; handleRedirect(url) processes a deep-link callback; signInState reports idle, pending, complete, cancelled, or error"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Signing algorithm"
+msgstr "Signing algorithm"
 
 #: apps/console/src/routes/org/OrgOutboundSso.tsx
 #: apps/console/src/routes/org/SsoConnectionPanels.tsx
@@ -16467,6 +16516,10 @@ msgstr "These are the methods on your account that {org} accepts."
 msgid "These are the methods on your account."
 msgstr "These are the methods on your account."
 
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "These settings apply only to this app. Access tokens still use the default key."
+msgstr "These settings apply only to this app. Access tokens still use the default key."
+
 #: apps/server/src/routes/account/DeleteAccountPage.tsx
 msgid "These stop working: {list}."
 msgstr "These stop working: {list}."
@@ -16519,6 +16572,10 @@ msgstr "This address is used in {count} organizations. {app} opens in the one yo
 #: apps/server/src/routes/sign-in/RoutingSteps.tsx
 msgid "This address is used in {count} organizations. Choose where to sign in."
 msgstr "This address is used in {count} organizations. Choose where to sign in."
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "This app does not allow the profile scope."
+msgstr "This app does not allow the profile scope."
 
 #: apps/server/src/routes/consent/index.tsx
 msgid "This authorization request is missing or has expired. Start again from the app."
@@ -16873,6 +16930,10 @@ msgstr "To seq"
 #: apps/server/src/routes/sign-in/method-copy.tsx
 msgid "To the number ending in {last}"
 msgstr "To the number ending in {last}"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "To use RS256, an instance manager must first activate an RS256 key."
+msgstr "To use RS256, an instance manager must first activate an RS256 key."
 
 #: apps/console/src/routes/platform/PlatformOverviewMetrics.tsx
 msgid "Today against yesterday"

@@ -6,8 +6,13 @@
 
 import { sha256Hex } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
-import { normalizePublicJwks, STANDARD_OIDC_SCOPES } from '@xid-kit/protocol'
-import { TOKEN_POLICY_BOUNDS } from '@xid-kit/types'
+import {
+  idTokenSigningKey,
+  normalizePublicJwks,
+  signingAlgsOf,
+  STANDARD_OIDC_SCOPES,
+} from '@xid-kit/protocol'
+import { ID_TOKEN_SIGNING_ALGS, TOKEN_POLICY_BOUNDS, type TenantContext } from '@xid-kit/types'
 import { and, asc, eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
@@ -57,7 +62,39 @@ const accessTokenTtlSecSchema = v.nullable(
 const applicationNameSchema = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(200))
 const logoutUriSchema = v.nullable(v.pipe(v.string(), v.maxLength(2048)))
 
+const idTokenFields = {
+  id_token_signed_alg: v.optional(v.picklist(ID_TOKEN_SIGNING_ALGS)),
+  id_token_include_preferred_username: v.optional(v.boolean()),
+  // Policies and signed claims have separate trust boundaries.
+  custom_claims_config: v.optional(v.never()),
+  id_token_claims: v.optional(v.never()),
+}
+
+function assertIdTokenSettings(
+  tenant: TenantContext,
+  body: { id_token_signed_alg?: string; id_token_include_preferred_username?: boolean },
+  allowedScopes: readonly string[],
+): void {
+  const alg = body.id_token_signed_alg
+  if (alg !== undefined && !idTokenSigningKey(tenant, alg)) {
+    throw new AppError('validation_failed', {
+      httpStatus: 422,
+      meta: { paramName: 'id_token_signed_alg' },
+    })
+  }
+  if (
+    body.id_token_include_preferred_username &&
+    (!allowedScopes.includes('openid') || !allowedScopes.includes('profile'))
+  ) {
+    throw new AppError('validation_failed', {
+      httpStatus: 422,
+      meta: { paramName: 'id_token_include_preferred_username' },
+    })
+  }
+}
+
 const createApplicationBodySchema = v.object({
+  ...idTokenFields,
   name: applicationNameSchema,
   logo_uri: v.optional(v.nullable(publicHttpsUrlSchema)),
   project_id: v.optional(v.nullable(v.pipe(v.string(), v.minLength(1)))),
@@ -82,6 +119,7 @@ const createApplicationBodySchema = v.object({
 })
 
 const patchApplicationBodySchema = v.object({
+  ...idTokenFields,
   name: v.optional(applicationNameSchema),
   logo_uri: v.optional(v.nullable(publicHttpsUrlSchema)),
   project_id: v.optional(v.nullable(v.pipe(v.string(), v.minLength(1)))),
@@ -298,6 +336,7 @@ function toResponse(row: typeof schema.applications.$inferSelect) {
     access_token_format: row.accessTokenFormat,
     access_token_ttl_sec: row.accessTokenTtlSec,
     id_token_signed_alg: row.idTokenSignedAlg,
+    id_token_include_preferred_username: row.idTokenIncludePreferredUsername === true,
     tls_client_auth_subject_dn: mtlsConfig['tlsClientAuthSubjectDn'] ?? null,
     tls_client_auth_cert_thumbprints: mtlsConfig['tlsClientAuthCertThumbprints'] ?? [],
     first_party: row.firstParty,
@@ -384,6 +423,7 @@ app.post('/', async (c) => {
     tlsClientAuthSubjectDn: body.tls_client_auth_subject_dn,
     tlsClientAuthCertThumbprints: tlsThumbprints,
   })
+  assertIdTokenSettings(tenant, body, allowedScopes)
   await assertScopes(db, allowedScopes)
 
   const clientSecret = hasClientSecret ? genClientSecret() : null
@@ -415,6 +455,8 @@ app.post('/', async (c) => {
     allowedScopes,
     requirePkce,
     dpopBoundAccessTokens,
+    idTokenSignedAlg: body.id_token_signed_alg ?? 'ES256',
+    idTokenIncludePreferredUsername: body.id_token_include_preferred_username ?? false,
     customClaimsConfig: {
       ...(body.tls_client_auth_subject_dn
         ? { tlsClientAuthSubjectDn: body.tls_client_auth_subject_dn }
@@ -437,7 +479,10 @@ app.post('/', async (c) => {
 // GET /v1/applications/:id
 app.get('/:id', async (c) => {
   const access = await resolveApplicationAccess(c, 'applications:read')
-  return c.json(toResponse(await findActiveApplication(c, access)))
+  return c.json({
+    ...toResponse(await findActiveApplication(c, access)),
+    id_token_signing_alg_values_supported: signingAlgsOf(c.get('tenant')),
+  })
 })
 
 function applyDisplayAndLogoutPatch(
@@ -516,6 +561,10 @@ app.patch('/:id', async (c) => {
   if (body.jwks !== undefined) patch.jwks = normalizeJwks(body.jwks)
   if (body.status !== undefined) patch.status = body.status
   if (body.access_token_ttl_sec !== undefined) patch.accessTokenTtlSec = body.access_token_ttl_sec
+  if (body.id_token_signed_alg !== undefined) patch.idTokenSignedAlg = body.id_token_signed_alg
+  if (body.id_token_include_preferred_username !== undefined) {
+    patch.idTokenIncludePreferredUsername = body.id_token_include_preferred_username
+  }
   const current = (existing.customClaimsConfig ?? {}) as Record<string, unknown>
   const currentThumbprints = Array.isArray(current['tlsClientAuthCertThumbprints'])
     ? current['tlsClientAuthCertThumbprints'].filter(
@@ -557,6 +606,7 @@ app.patch('/:id', async (c) => {
     tlsClientAuthSubjectDn: subjectDn,
     tlsClientAuthCertThumbprints: tlsThumbprints,
   })
+  assertIdTokenSettings(tenant, body, allowedScopes)
   await assertScopes(db, allowedScopes)
 
   const updated = await db.applications.update(patch, where)

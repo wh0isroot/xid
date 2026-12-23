@@ -987,8 +987,8 @@ msgid "{shownCount} of {allCount} users"
 msgstr "{allCount} 位用户中的 {shownCount} 位"
 
 #: apps/console/src/routes/platform/PlatformSettings.tsx
-msgid "{signingAlg} keys that sign every token on {domain}. A new key is published automatically every 90 days; making it the active key is up to you, after apps have refreshed their key cache (1 hour)."
-msgstr "为 {domain} 上所有 token 签名的 {signingAlg} 密钥。系统每 90 天自动发布一个新密钥；在应用刷新密钥缓存（1 小时）后，由你决定何时将其设为当前密钥。"
+msgid "{signingAlg} is the default on {domain}. Apps can use RS256 for ID tokens. After 90 days, a replacement is published for each active key. You decide when to activate it."
+msgstr "{domain} 默认使用 {signingAlg}。应用可单独选择 RS256 签发 ID 令牌。每个密钥启用满 90 天后，系统会发布替换密钥，启用时间由你决定。"
 
 #: apps/console/src/routes/platform/PlatformAnnouncements.tsx
 msgid "{start} to {end}"
@@ -2233,6 +2233,10 @@ msgstr "立即生效"
 #: apps/console/src/routes/users/UserFilterBar.tsx
 msgid "after {0}"
 msgstr "{0} 之后"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "After activation, apps can use {alg} for ID tokens. Existing apps keep their current settings."
+msgstr "启用后，应用可选择 {alg} 签发 ID 令牌。现有应用的设置保持不变。"
 
 #: apps/console/src/routes/applications/app-protocol-sections.tsx
 msgid "After sign-out, return to"
@@ -7461,9 +7465,22 @@ msgstr "我已将这些备用码妥善保存"
 msgid "I saved this key somewhere safe"
 msgstr "我已把此密钥保存到安全的地方"
 
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "ID token settings saved"
+msgstr "已保存 ID 令牌设置"
+
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "ID token signature or claims validation failed"
 msgstr "ID token signature 或 claims 验证失败"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+#: apps/console/src/routes/applications/ApplicationDetail.tsx
+msgid "ID tokens"
+msgstr "ID 令牌"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "ID tokens only"
+msgstr "仅用于 ID 令牌"
 
 #: apps/console/src/routes/platform/StatusIncidentDetail.tsx
 #: apps/site/src/lib/site-shell-messages.ts
@@ -7708,6 +7725,10 @@ msgstr "事件「{title}」仍未关闭"
 msgid "Incident history"
 msgstr "事件历史"
 
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Include preferred_username"
+msgstr "包含 preferred_username"
+
 #: apps/console/src/routes/users/CreateUserDialog.tsx
 msgid "Include the country code, for example +1 415 555 0100."
 msgstr "包含国家代码，例如 +1 415 555 0100。"
@@ -7719,6 +7740,10 @@ msgstr "在登出令牌中包含会话 ID（sid）"
 #: apps/site/src/lib/pricing-surface.ts
 msgid "Included"
 msgstr "包含"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Includes the account username only when the user grants the profile scope. The subject (sub) stays the same."
+msgstr "仅当用户授权 profile 范围时，才会包含账号的用户名。主体标识 (sub) 保持不变。"
 
 #: apps/console/src/routes/platform/PlatformAnnouncements.tsx
 msgid "Information"
@@ -9442,6 +9467,10 @@ msgstr "从未"
 msgid "Never signed in"
 msgstr "从未登录"
 
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "New {alg} tokens use {kid}. The previous key {previousKid} stays in JWKS until its tokens expire."
+msgstr "新的 {alg} 令牌将使用 {kid} 签名。原密钥 {previousKid} 会保留在 JWKS 中，直到它签发的令牌全部过期。"
+
 #: apps/console/src/routes/org/OrgAuthPolicy.tsx
 msgid "New accounts allowed"
 msgstr "允许新账户"
@@ -9494,14 +9523,6 @@ msgstr "第一次使用 {org}？"
 #: apps/console/src/routes/org/BrandPreview.tsx
 msgid "New to {orgName}?"
 msgstr "第一次使用 {orgName}？"
-
-#: apps/console/src/routes/platform/SigningKeysSection.tsx
-msgid "New tokens are signed with {kid} right away."
-msgstr "新 token 会立即使用 {kid} 签名。"
-
-#: apps/console/src/routes/platform/SigningKeysSection.tsx
-msgid "New tokens are signed with {kid} right away. {previousKid} keeps verifying the tokens it already signed until they expire, then leaves JWKS."
-msgstr "新 token 会立即使用 {kid} 签名。{previousKid} 会继续验证它已签发的 token，直到这些 token 过期，然后从 JWKS 中移除。"
 
 #: apps/console/src/routes/org/WebhookDetail.tsx
 msgid "Newest first, {pageSize} per page."
@@ -10585,6 +10606,10 @@ msgstr "只有你选择的事件会发送到此端点。"
 #: apps/console/src/components/PlatformOrganizationPicker.tsx
 msgid "Only the first matches are listed. Refine the search to narrow them."
 msgstr "只列出前几条匹配结果。请细化搜索条件以缩小范围。"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Only the public key appears in JWKS. After one hour you can activate it for apps using RS256. The default key stays active."
+msgstr "JWKS 仅显示公钥。一小时后，你可以为使用 RS256 的应用启用此密钥。默认密钥仍然有效。"
 
 #: apps/server/src/routes/consent/index.tsx
 msgid "Only you decide what {app} can see."
@@ -12096,6 +12121,18 @@ msgstr "组织公开视图"
 msgid "Publish"
 msgstr "发布"
 
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Publish a new RS256 key?"
+msgstr "发布新的 RS256 密钥？"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Publish key"
+msgstr "发布密钥"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Publish new RS256 key…"
+msgstr "发布新的 RS256 密钥…"
+
 #: apps/console/src/routes/org/OrgBranding.tsx
 msgid "Published {published} by {name}. Nothing unpublished."
 msgstr "{name} 于 {published} 发布。没有未发布的更改。"
@@ -13414,6 +13451,10 @@ msgstr "路由"
 msgid "RP-initiated logout with registered post logout redirects."
 msgstr "RP 发起登出，并使用已注册的登出后重定向。"
 
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "RS256 public key published"
+msgstr "已发布 RS256 公钥"
+
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Ruby"
 msgstr "Ruby"
@@ -13603,6 +13644,10 @@ msgstr "保存事件"
 #: apps/console/src/routes/applications/app-protocol-sections.tsx
 msgid "Save grants and tokens"
 msgstr "保存授权类型与令牌"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Save ID token settings"
+msgstr "保存 ID 令牌设置"
 
 #: apps/server/src/routes/account/PasskeyDialogs.tsx
 msgid "Save name"
@@ -14964,6 +15009,10 @@ msgstr "签名的 Webhooks、哈希链审计日志"
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "signIn(options?) runs the full redirect flow; handleRedirect(url) processes a deep-link callback; signInState reports idle, pending, complete, cancelled, or error"
 msgstr "signIn(options?) 运行完整重定向流程；handleRedirect(url) 处理 deep-link callback；signInState 报告 idle、pending、complete、cancelled 或 error 状态"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Signing algorithm"
+msgstr "签名算法"
 
 #: apps/console/src/routes/org/OrgOutboundSso.tsx
 #: apps/console/src/routes/org/SsoConnectionPanels.tsx
@@ -16467,6 +16516,10 @@ msgstr "以下是你账户中 {org} 接受的验证方式。"
 msgid "These are the methods on your account."
 msgstr "以下是你账户中的验证方式。"
 
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "These settings apply only to this app. Access tokens still use the default key."
+msgstr "这些设置仅对当前应用生效。访问令牌仍使用默认密钥签名。"
+
 #: apps/server/src/routes/account/DeleteAccountPage.tsx
 msgid "These stop working: {list}."
 msgstr "以下内容将失效：{list}。"
@@ -16519,6 +16572,10 @@ msgstr "此地址在 {count} 个组织中使用。{app} 会在你选择的组织
 #: apps/server/src/routes/sign-in/RoutingSteps.tsx
 msgid "This address is used in {count} organizations. Choose where to sign in."
 msgstr "此地址在 {count} 个组织中使用。请选择要登录的组织。"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "This app does not allow the profile scope."
+msgstr "此应用未允许 profile 范围。"
 
 #: apps/server/src/routes/consent/index.tsx
 msgid "This authorization request is missing or has expired. Start again from the app."
@@ -16873,6 +16930,10 @@ msgstr "结束序号"
 #: apps/server/src/routes/sign-in/method-copy.tsx
 msgid "To the number ending in {last}"
 msgstr "发送至尾号为 {last} 的号码"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "To use RS256, an instance manager must first activate an RS256 key."
+msgstr "要使用 RS256，实例管理员需先启用一个 RS256 密钥。"
 
 #: apps/console/src/routes/platform/PlatformOverviewMetrics.tsx
 msgid "Today against yesterday"

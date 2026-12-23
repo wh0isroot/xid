@@ -15,6 +15,7 @@ export type InstanceSettings = PlatformSettings & {
 export type SigningKeyStatus = 'next' | 'active' | 'retiring'
 
 export type PlatformSigningKey = {
+  idTokenOnly?: boolean
   kid: string
   alg: string
   status: SigningKeyStatus
@@ -48,6 +49,21 @@ export function useSigningKeysQuery(): UseQueryResult<{ data: PlatformSigningKey
   )
 }
 
+export function usePublishSigningKey(): UseMutationResult<
+  { data: PlatformSigningKey[] },
+  XidError,
+  { replaceKid?: string }
+> {
+  return useApiMutation<{ data: PlatformSigningKey[] }, { replaceKid?: string }>(
+    (api, input) =>
+      api.post<{ data: PlatformSigningKey[] }>('/v1/platform/signing-keys', {
+        alg: 'RS256',
+        ...input,
+      }),
+    { invalidate: [signingKeysQueryKey, ['platform', 'stats'], ['applications']] },
+  )
+}
+
 export function useActivateSigningKey(): UseMutationResult<
   { data: PlatformSigningKey[] },
   XidError,
@@ -59,6 +75,6 @@ export function useActivateSigningKey(): UseMutationResult<
         `/v1/platform/signing-keys/${encodeURIComponent(kid)}/activate`,
         {},
       ),
-    { invalidate: [signingKeysQueryKey, ['platform', 'stats']] },
+    { invalidate: [signingKeysQueryKey, ['platform', 'stats'], ['applications']] },
   )
 }

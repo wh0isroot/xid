@@ -339,11 +339,12 @@ plaintext private key exists only briefly inside the isolate. The tenant signing
 early per-org issuer data migration and for an explicit future custom issuer; it MUST NOT act as the
 default signing source for `xid.dev`.
 
-- The algorithm is ES256 (smaller keys, faster signing, smaller JWKS payloads than RS256), while
-  RS256 remains supported externally for older clients
-- Each instance keeps multiple kids in parallel. JWKS publishes every unexpired public key, and
-  rotation is a four-step process: publish the new public key -> wait out the cache TTL -> switch
-  signing to the new kid -> delete the old public key once old tokens have expired
+- ES256 remains the instance default for access tokens and existing ID tokens. An application can
+  explicitly select RS256 for ID tokens once the instance manager activates a separate RSA key.
+  If the selected algorithm has no eligible signer, issuance fails.
+- Each instance can publish several public keys at once. Publish each new key in JWKS, wait for
+  relying party caches, then activate it for its own algorithm. Retain the previous public key
+  through the maximum token lifetime plus the cache window. See [chapter 07](07-platform-operations.md).
 - If advanced compliance (FIPS 140-2 L3) becomes a requirement, an external KMS can be integrated
   over mTLS; the architecture reserves the substitution point
 

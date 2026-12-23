@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/deployment.md source-commit=working-tree source-blob=10b244eac6c523c7dc60889fa662455dddfbb71c -->
+<!-- xid-translation source=docs/deployment.md source-commit=working-tree source-blob=9ecc86acbd28fd43db50c8582f3f7eb60a5cf2b7 -->
 
 > Translation of `docs/deployment.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/deployment.md`](../deployment.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -620,6 +620,50 @@ node apps/server/scripts/assert-migration-compatibility.mjs
 
 schema 变更必须新增 migration,不能改旧 baseline 文件。
 
+<a id="id-token-signing"></a>
+
+### ID 令牌签名
+
+迁移 `0033_id_token_signing.sql` 增加默认关闭的应用开关和额外签名密钥槽位的唯一索引。
+当前 ES256 密钥、已有 kid、授权、所有者和应用凭据均保持不变。动态客户端注册仍默认使用
+ES256。RS256 由管理 API 或 Console 配置。
+
+1. 批准发布前，核对目标实例、Worker 版本和绑定、路由、WAF 规则及 D1 迁移记录。检查现有应用
+   的算法，若发现 ES256 以外的存量配置，先查清用途。保存可恢复且受访问控制的 D1 备份，在密钥
+   管理系统中独立备份原 `KEK` 和 `PEPPER`。发现意外迁移或缺少恢复材料时停止。禁止重新
+   bootstrap、重置系统或轮换默认密钥。
+2. 代码评审和隔离测试通过后，使用 [Workers Builds](#cloudflare-workers-builds)。核对 Core
+   生成的配置中 `keep_vars=true`。等待 Core 和 Console 在所有节点运行已评审的版本，先检查
+   发现文档和原 ES256 `kid`。
+3. 实例管理员在**签名密钥**中发布 RS256 密钥。等效操作为向 `POST /v1/platform/signing-keys`
+   提交 `{"alg":"RS256"}`。Worker 生成密钥，并用现有 KEK 加密私钥。仅检查公开元数据。
+   在签发者的 `jwks_uri` 确认两个公钥后至少等待一小时。依赖方缓存更久时应延长等待时间。
+   仅对新的 `idTokenOnly` 密钥调用 `POST /v1/platform/signing-keys/{kid}/activate`。发布和
+   启用均须重新验证身份。启用后，发现文档会同时列出 ES256 和 RS256。
+4. 使用获准应用的内部 ID 调用 `GET /v1/applications/{id}`，记录两个选项的原值。核对该应用
+   已允许 `openid profile` 且用户已授予这两个范围。在 **ID 令牌** 中选择 RS256 并开启
+   `preferred_username`，或仅向 `PATCH /v1/applications/{id}` 提交以下内容。
+
+   ```json
+   { "id_token_signed_alg": "RS256", "id_token_include_preferred_username": true }
+   ```
+
+5. 读回配置。仅对获准应用进行真实登录验收，验证签名、`kid`、`alg`、`iss`、`aud`、`nonce`、
+   保持不变的 `sub` 和按授权返回的用户名。访问令牌仍用默认密钥签名。不得记录 Cookie、令牌、
+   用户名或私钥材料。未授予 profile 范围或存储的用户名为空时省略此声明。不存在或已停用的用户
+   无法获得令牌。
+
+每日轮换任务会为启用满 90 天的密钥发布候选密钥。提前轮换须明确提交
+`{"alg":"RS256","replaceKid":"<current-rsa-kid>"}`。按上述流程等待公钥缓存刷新并启用。
+只有上一个 RS256 密钥进入 `retiring`。公钥至少保留最长令牌寿命加一段 JWKS 缓存时间，
+目前为 24 小时加 1 小时。
+
+回滚时，只恢复该应用记录的两个选项，通常为
+`{"id_token_signed_alg":"ES256","id_token_include_preferred_username":false}`。再次验证
+ES256 登录。保留额外密钥、迁移和授权。0033 之前的版本可能不再发布额外公钥。
+[回滚 Worker](#回滚) 前，先停止所有 RS256 签发，并从最后一个此类令牌签发时起等待完整保留期。
+若其他应用仍依赖 RS256，保留兼容版本的 Worker，先解决故障再回滚代码。
+
 ### migration 0006 invitation token 切换
 
 `0006_expire_legacy_invitation_tokens.sql` 是显式的安全切换。tenant-bound `xid_inv_v1` 格式上线
@@ -642,7 +686,7 @@ revoked 和 expired invitation 历史不会被修改。
 
 合并迁移链或者推倒重来,都意味着清空线上 D1 再重建。这会丢弃全部生产数据,是一次性操作,上面的日常流程对它不适用。动手前先确认下面四件事。
 
-**1. 签名密钥跟着数据库一起没。** `instance_signing_keys` 存在 D1,重建 + bootstrap 会生成全新 kid。重建前签发的 access token、ID token 和 refresh token 全部验签失败,所有 RP session 和 SDK session 失效,用户必须重新登录。这是预期行为,不是缺陷。你这一侧没有陈旧缓存风险:JWKS 缓存 key 是 `jwks:{issuer}:{activeKid}`(带 kid,见 `apps/server/worker/oidc/jwks.ts`),discovery 缓存 key 是 `discovery:{tenantId}:{issuer}`,新的 tenant id 自然落到新 key。风险在 RP 侧:relying party 和第三方库按自己的 TTL 缓存 JWKS(本仓库默认 `JWKS_CACHE_TTL_SEC = 3600`),在它们刷新之前,新签发的 token 会因 kid 未知被拒。已经接入 RP 的话,通知它们刷新 JWKS 或等一个 TTL 周期。
+**1. 签名密钥跟着数据库一起没。** `instance_signing_keys` 存在 D1,重建 + bootstrap 会生成全新 kid。重建前签发的 access token、ID token 和 refresh token 全部验签失败,所有 RP session 和 SDK session 失效,用户必须重新登录。这是预期行为,不是缺陷。Core 用签发者和完整公钥集的摘要区分 JWKS 缓存，用租户、签发者和当前可用的 ID 令牌算法区分发现文档缓存。风险在 RP 侧:relying party 和第三方库按自己的 TTL 缓存 JWKS(本仓库默认 `JWKS_CACHE_TTL_SEC = 3600`),在它们刷新之前,新签发的 token 会因 kid 未知被拒。已经接入 RP 的话,通知它们刷新 JWKS 或等一个 TTL 周期。
 
 **2. 不要清 Durable Objects,更不要复用旧 org id。** 每个 DO 实例名都由 tenant id 或 user id 派生(`audit-seq:{tenantId}`、`metering:{tenantId}`、`session:{userId}`,限流 key 同理)。bootstrap 生成新 id 后,旧 DO 再也不会被寻址;新的 `AuditSeqDO` storage 为空,构造函数读不到 `next` 和 `last_hash`,`initialize()` 从空 D1 读回,审计链从 seq 1 重新开始,`prev_hash` 为 GENESIS,链天然是干净的。复用重建前的 org id 则相反:它会重新寻址到旧 DO,而旧 DO 的 storage 里还留着指向已不存在数据行的 `next` 和 `last_hash`。构造函数看到这些 storage 就把 `initialized` 置 true 跳过 `initialize()`,新链从旧 seq 续写,`prev_hash` 悬空。这会永久破坏审计链,而且链校验查不出来。Durable Objects 也无法通过 wrangler migration 清空,理由见 `apps/server/wrangler.jsonc` 中 `migrations` 上方的注释。
 

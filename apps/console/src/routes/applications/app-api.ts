@@ -2,7 +2,7 @@
 
 import { useQueries } from '@tanstack/react-query'
 import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query'
-import type { XidError } from '@xid-kit/types'
+import type { IdTokenSigningAlg, XidError } from '@xid-kit/types'
 import { useApiMutation, useApiQuery } from '@xid-kit/web-ui/queries'
 import { useSession } from '@xid-kit/web-ui/session'
 
@@ -19,6 +19,9 @@ export type AppRecord = {
   post_logout_redirect_uris: string[]
   allowed_grant_types: string[]
   allowed_scopes: string[]
+  id_token_signed_alg?: IdTokenSigningAlg
+  id_token_include_preferred_username?: boolean
+  id_token_signing_alg_values_supported?: readonly IdTokenSigningAlg[]
   require_pkce: boolean
   access_token_ttl_sec: number | null
   first_party: boolean
@@ -104,6 +107,8 @@ export type CreateAppInput = {
   application_type?: 'web' | 'native'
   token_endpoint_auth_method?: string
   allowed_grant_types?: string[]
+  id_token_signed_alg?: IdTokenSigningAlg
+  id_token_include_preferred_username?: boolean
   redirect_uris: string[]
 }
 
@@ -125,6 +130,8 @@ export type UpdateAppInput = Partial<{
   redirect_uris: string[]
   post_logout_redirect_uris: string[]
   allowed_grant_types: string[]
+  id_token_signed_alg: IdTokenSigningAlg
+  id_token_include_preferred_username: boolean
   access_token_ttl_sec: number | null
   backchannel_logout_uri: string | null
   backchannel_logout_session_required: boolean

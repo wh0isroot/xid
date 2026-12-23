@@ -2,12 +2,25 @@
 // device 状态走 DeviceFlowStore DO;token-exchange 验 subject_token(本 issuer 签发)+ delegation/impersonation。
 // 铁律:token-exchange 仅 confidential;subject_token 类型限 access/id token;scope 只能收敛。
 
-import { buildAccessTokenClaims, narrowScope, signAccessTokenClaims } from '@xid-kit/protocol'
+import {
+  buildAccessTokenClaims,
+  idTokenSigningKey,
+  narrowScope,
+  signAccessTokenClaims,
+} from '@xid-kit/protocol'
 import { verifyJwt } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { eq } from 'drizzle-orm'
 import type { Result, XidError } from '@xid-kit/types'
-import { buildVerifyKeySet, refreshTtlSecOf } from './shared'
+import { isAppError } from '../lib/errors'
+import { matchesInstanceRsaKey } from '../lib/instance-signing-key'
+import {
+  type ActiveSigner,
+  buildVerifyKeySet,
+  idTokenError,
+  loadIdTokenSigner,
+  refreshTtlSecOf,
+} from './shared'
 import { TOKEN_EXCHANGE_ID_TOKEN_TTL_SEC } from '../lib/ttl'
 import {
   accessOptions,
@@ -85,6 +98,21 @@ async function parseApprovedDeviceGrant(
   }
 }
 
+// The device's poll form carries no authoritative scope. Resolve the signer
+// before the one-shot poll and let the store gate consumption on the saved grant.
+async function deviceIdTokenSigner(tc: TokenContext): Promise<ActiveSigner | null> {
+  try {
+    const signer = await loadIdTokenSigner(tc.c, tc.client, tc.signer)
+    if (signer?.alg !== 'RS256') return signer
+    const key = idTokenSigningKey(tc.c.get('tenant'), signer.alg)
+    return key && (await matchesInstanceRsaKey(key, signer.privateKey)) ? signer : null
+  } catch (err) {
+    if (!isAppError(err) || err.code !== 'server_error') throw err
+    // An unreadable optional RSA envelope must not block an OAuth-only grant.
+    return null
+  }
+}
+
 // ---- grant=device_code(9.4)----
 export async function grantDeviceCode(tc: TokenContext): Promise<GrantResult> {
   const deviceCode = tc.form['device_code']
@@ -92,11 +120,14 @@ export async function grantDeviceCode(tc: TokenContext): Promise<GrantResult> {
   const ctx = tc.c.get('tenant')
   const ns = tc.c.env.DEVICE_FLOW
   const stub = ns.get(ns.idFromName(ctx.tenantId))
+  const signer = await deviceIdTokenSigner(tc)
   // clientId 随 poll 下发:DO 侧校验 device_code 与已认证 client 绑定一致(防 client 混淆/劫持)。
   const res = await stub.fetch('https://device-flow/poll', {
     method: 'POST',
-    body: JSON.stringify({ deviceCode, clientId: tc.clientId }),
+    body: JSON.stringify({ deviceCode, clientId: tc.clientId, idTokenReady: signer !== null }),
   })
+  if (res.status === 503 && !signer)
+    return { ok: false, error: await idTokenError(tc.c, 'server_error') }
   if (!res.ok) return parseDeviceFlowError(res)
   const approved = await parseApprovedDeviceGrant(res)
   if (!approved.ok) return approved
@@ -104,12 +135,15 @@ export async function grantDeviceCode(tc: TokenContext): Promise<GrantResult> {
   if (approved.value.clientId !== tc.clientId) {
     return fail('invalid_grant', 'device_code not bound to this client')
   }
-  return issueDeviceTokens(tc, approved.value)
+  const needsIdToken = approved.value.scopes.includes('openid')
+  if (needsIdToken && !signer) return { ok: false, error: await idTokenError(tc.c, 'server_error') }
+  return issueDeviceTokens(tc, approved.value, needsIdToken ? signer : null)
 }
 
 async function issueDeviceTokens(
   tc: TokenContext,
   approved: { userId: string; scopes: string[] },
+  signer: ActiveSigner | null,
 ): Promise<GrantResult> {
   const activeUser = await assertActiveTokenUser(tc, approved.userId)
   if (!activeUser.ok) return activeUser
@@ -119,9 +153,10 @@ async function issueDeviceTokens(
     scope,
     audience: tc.clientId,
   })
-  const idToken = approved.scopes.includes('openid')
+  const idToken = signer
     ? await issueIdToken(tc, {
-        userId: approved.userId,
+        subject: activeUser.value,
+        signer,
         scope,
         nonce: null,
         authTime: tc.now,
@@ -208,6 +243,10 @@ async function verifySubjectToken(
     expectedIssuer: ctx.issuer,
   })
   if (!verified.ok) return fail('invalid_grant', 'subject_token verification failed')
+  const tenantId = verified.value.payload['tenant_id']
+  if (tenantId !== undefined && tenantId !== ctx.tenantId) {
+    return fail('invalid_grant', 'subject_token verification failed')
+  }
   const subjectSub = verified.value.payload.sub
   if (typeof subjectSub !== 'string') return fail('invalid_grant', 'subject_token missing sub')
   if (!matchesTokenType(verified.value.payload as Record<string, unknown>, subjectType)) {
@@ -334,6 +373,8 @@ async function resolveActor(
   const actor = await verifyJwt(actorToken, keySet, { now: tc.now, expectedIssuer: ctx.issuer })
   if (
     !actor.ok ||
+    (actor.value.payload['tenant_id'] !== undefined &&
+      actor.value.payload['tenant_id'] !== ctx.tenantId) ||
     typeof actor.value.payload.sub !== 'string' ||
     !matchesTokenType(actor.value.payload as Record<string, unknown>, actorType)
   ) {
@@ -407,8 +448,11 @@ async function issueExchangedIdToken(
     scope: input.scope,
     audience: input.audience,
   })
+  const signer = await loadIdTokenSigner(tc.c, tc.client, tc.signer)
+  if (!signer) return { ok: false, error: await idTokenError(tc.c, 'server_error') }
   const idToken = await issueIdToken(tc, {
-    userId: input.subjectSub,
+    subject: activeUser.value,
+    signer,
     scope: input.scope,
     nonce: null,
     authTime: tc.now,

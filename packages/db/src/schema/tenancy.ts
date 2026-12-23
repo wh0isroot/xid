@@ -198,6 +198,9 @@ export const applications = sqliteTable(
     // NULL 才继承 application->org->instance;列默认值会让 policy 层永远轮不到。
     accessTokenTtlSec: numCol('access_token_ttl_sec'),
     idTokenSignedAlg: text('id_token_signed_alg').notNull().default('ES256'),
+    idTokenIncludePreferredUsername: boolCol('id_token_include_preferred_username')
+      .notNull()
+      .default(false),
     firstParty: boolCol('first_party').notNull().default(false),
     requireOrgContext: boolCol('require_org_context').notNull().default(false),
     customClaimsConfig: text('custom_claims_config', { mode: 'json' })

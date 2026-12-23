@@ -9,6 +9,34 @@ function randomKek(): Uint8Array {
 }
 
 describe('buildJwks', () => {
+  it('projects only the issuer public coordinates even with extraneous stored fields', async () => {
+    const { material } = await generateTenantSigningKey({
+      kid: 'rsa',
+      alg: 'RS256',
+      status: 'id_token_active',
+      kekRaw: randomKek(),
+      kekVersion: 1,
+    })
+    const { n, e, ext } = material.publicKeyJwk
+    Object.assign(material.publicKeyJwk, {
+      d: 'omit',
+      p: 'omit',
+      q: 'omit',
+      dp: 'omit',
+      dq: 'omit',
+      qi: 'omit',
+      jku: 'https://invalid.example/',
+      key_ops: ['sign', 'verify'],
+      kid: 'wrong',
+      alg: 'PS256',
+      use: 'enc',
+    })
+    const { keys } = buildJwks([material])
+    expect(keys).toEqual([
+      { kid: 'rsa', kty: 'RSA', use: 'sig', alg: 'RS256', n, e, ext, key_ops: ['verify'] },
+    ])
+  })
+
   it('outputs all kids (active/next/retiring) with use=sig', async () => {
     const kek = randomKek()
     const a = await generateTenantSigningKey({
@@ -59,6 +87,17 @@ describe('exportPublicJwk / importJwkForVerify', () => {
     )
     const result = await verifyJwt(token, { alg: 'ES256', publicKey })
     expect(result.ok).toBe(true)
+  })
+
+  it('rejects a private key passed to the public export helper', async () => {
+    const { signingKey } = await generateTenantSigningKey({
+      kid: 'test',
+      kekRaw: randomKek(),
+      kekVersion: 1,
+    })
+    await expect(exportPublicJwk(signingKey, 'test', 'ES256')).rejects.toThrow(
+      /public verification key/,
+    )
   })
 
   it('exportPublicJwk attaches kid/use/alg', async () => {

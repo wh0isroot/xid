@@ -2,24 +2,21 @@
 // /.well-known/oauth-authorization-server 合并输出同一份元数据(避免两份不一致)。
 // 调 @xid-kit/protocol buildDiscoveryMetadata 从 TenantContext 派生;经 KV 缓存(P50<2ms)。
 
-import { buildDiscoveryMetadata } from '@xid-kit/protocol'
+import { buildDiscoveryMetadata, signingAlgsOf } from '@xid-kit/protocol'
 import type { DiscoveryMetadata } from '@xid-kit/protocol'
 import type { Context, Hono } from 'hono'
 import type { XidHonoEnv } from '../lib/types'
 import { DISCOVERY_CACHE_TTL_SEC } from '../lib/ttl'
-
-function cacheKey(tenantId: string, issuer: string): string {
-  return `discovery:${tenantId}:${issuer}`
-}
 
 // 取缓存或计算(KV miss 时 buildDiscoveryMetadata 并回填)。
 async function getMetadata(c: {
   env: Env
   tenantId: string
   issuer: string
+  algorithms: readonly string[]
   build: () => DiscoveryMetadata
 }): Promise<DiscoveryMetadata> {
-  const key = cacheKey(c.tenantId, c.issuer)
+  const key = `discovery:${c.tenantId}:${c.issuer}:${c.algorithms.join(',')}`
   const cached = await c.env.CACHE.get(key, 'json')
   if (cached) return cached as DiscoveryMetadata
   const meta = c.build()
@@ -36,6 +33,7 @@ export function registerDiscoveryRoutes(app: Hono<XidHonoEnv>): void {
       env: c.env,
       tenantId: ctx.tenantId,
       issuer: ctx.issuer,
+      algorithms: signingAlgsOf(ctx),
       build: () =>
         buildDiscoveryMetadata({
           ctx,

@@ -1,10 +1,8 @@
 // 每天 02:00 UTC Cron(0 2 * * *):JWKS 密钥轮换检查 + SAML 签名证书维护 + 域名验证轮询 + MAU 归档。
 // 见 docs/design/07-platform-operations.md 7.1.4、signing-keys rule(四步轮换)。
 
-import { generateTenantSigningKey } from '@xid-kit/crypto'
-import type { SigningAlg } from '@xid-kit/types'
-import { decodeKek } from '../oidc/shared'
-import { createPersistedId } from '../lib/persisted-id'
+import { SIGNING_ALGS, type SigningAlg } from '@xid-kit/types'
+import { newSigningKid, prepareNextSigningKey } from '../lib/instance-signing-key'
 import { domainVerificationRecord } from '../lib/domain-verification'
 import {
   cloudflareForSaasConfigFromEnv,
@@ -41,8 +39,10 @@ type DomainRow = {
 }
 
 type InstanceSigningKeyRow = {
+  kid: string
   instance_id: string
-  alg: SigningAlg | string
+  alg: SigningAlg
+  status: 'active' | 'id_token_active'
 }
 
 const RETIRING_KEY_GRACE_MS = 60 * 60 * 1000
@@ -50,12 +50,6 @@ const ACTIVE_KEY_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000
 const SIGNING_KEY_PAGE_SIZE = 50
 const DOMAIN_PAGE_SIZE = 50
 const DNS_TXT_FETCH_TIMEOUT_MS = 5_000
-const KEK_VERSION = 1
-
-function toBuffer(bytes: Uint8Array): Buffer {
-  return Buffer.from(bytes)
-}
-
 function normalizeDnsTxt(value: string): string {
   return value.replace(/^"|"$/g, '').replace(/\\"/g, '"').trim()
 }
@@ -91,14 +85,17 @@ export async function rotateSigningKeysCheck(env: Env): Promise<void> {
 
   const cutoff = now - ACTIVE_KEY_MAX_AGE_MS
   const staleActive = await env.DB.prepare(
-    `SELECT active.instance_id AS instance_id, active.alg AS alg
+    `SELECT active.kid, active.instance_id, active.alg, active.status
        FROM instance_signing_keys active
-       WHERE active.status = 'active'
+       WHERE (active.status = 'active' OR (active.status = 'id_token_active' AND active.alg = 'RS256'))
          AND active.activated_at IS NOT NULL
          AND active.activated_at < ?
          AND NOT EXISTS (
            SELECT 1 FROM instance_signing_keys next_key
-           WHERE next_key.instance_id = active.instance_id AND next_key.status = 'next'
+           WHERE next_key.instance_id = active.instance_id
+             AND ((active.status = 'active' AND next_key.status = 'next')
+               OR (active.status = 'id_token_active' AND next_key.alg = active.alg
+                 AND next_key.status = 'id_token_next'))
          )
        ORDER BY active.activated_at ASC, active.instance_id ASC
        LIMIT ?`,
@@ -106,45 +103,16 @@ export async function rotateSigningKeysCheck(env: Env): Promise<void> {
     .bind(cutoff, SIGNING_KEY_PAGE_SIZE)
     .all<InstanceSigningKeyRow>()
 
-  if (staleActive.results.length === 0) return
-
-  const kekRaw = decodeKek(env.KEK)
-  try {
-    for (const row of staleActive.results) {
-      const kid = `key_${crypto.randomUUID()}`
-      const alg: SigningAlg = row.alg === 'RS256' || row.alg === 'PS256' ? row.alg : 'ES256'
-      const { material } = await generateTenantSigningKey({
-        kid,
-        kekRaw,
-        kekVersion: KEK_VERSION,
-        alg,
-        status: 'next',
-      })
-      const enc = material.encryptedPrivateKey
-      await env.DB.prepare(
-        `INSERT INTO instance_signing_keys (
-           id, instance_id, kid, alg, public_key_jwk, private_key_iv, private_key_ciphertext,
-           private_key_tag, kek_version, status, activated_at, retire_after, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'next', NULL, NULL, ?, ?)
-         ON CONFLICT DO NOTHING`,
-      )
-        .bind(
-          createPersistedId('signingKey'),
-          row.instance_id,
-          material.kid,
-          material.alg,
-          JSON.stringify(material.publicKeyJwk),
-          toBuffer(enc.iv),
-          toBuffer(enc.ciphertext),
-          toBuffer(enc.tag),
-          enc.kekVersion,
-          now,
-          now,
-        )
-        .run()
-    }
-  } finally {
-    kekRaw.fill(0)
+  for (const row of staleActive.results) {
+    if (!SIGNING_ALGS.includes(row.alg)) continue
+    const insert = await prepareNextSigningKey(env, {
+      kid: newSigningKid(),
+      instanceId: row.instance_id,
+      alg: row.alg,
+      status: row.status === 'id_token_active' ? 'id_token_next' : 'next',
+      activeKid: row.kid,
+    })
+    await insert.run()
   }
 }
 

@@ -374,6 +374,7 @@ const signingKeys: { data: PlatformSigningKey[] } = {
     {
       kid: 'kid_active',
       alg: 'ES256',
+      idTokenOnly: false,
       status: 'active',
       createdAt: Date.parse(NOW) - 86_400_000,
       activatedAt: Date.parse(NOW) - 86_400_000,
@@ -383,6 +384,7 @@ const signingKeys: { data: PlatformSigningKey[] } = {
     {
       kid: 'kid_next',
       alg: 'ES256',
+      idTokenOnly: false,
       status: 'next',
       createdAt: Date.parse(NOW),
       activatedAt: null,
@@ -658,10 +660,25 @@ describe('platform pages', () => {
       '/v1/platform/signing-keys',
     )
     expect(html).toContain('kid_next')
+    expect(html).toContain('Publish new RS256 key…')
     expect(html).toContain('Make active…')
     expect(html).toContain('Only one of the site key and secret is set')
     expect(html).toContain('2 of 3 follow these defaults.')
     expect(html).not.toMatch(/secret_key|whsec_|sk_live_/)
+  })
+
+  it('distinguishes pending RSA keys from the default and never offers duplicate publication', () => {
+    const rsa = { ...signingKeys.data[1], kid: 'kid_rsa', alg: 'RS256', idTokenOnly: true }
+    apiMocks.queries.set(
+      '/v1/platform/signing-keys',
+      queryState({ data: [rsa, ...signingKeys.data] }),
+    )
+    const html = render(<PlatformSettingsPage />)
+    expect(html).toContain('ES256 is the default')
+    expect(html).toContain('ID tokens only')
+    expect(html).toContain('kid_rsa')
+    expect(html).not.toContain('Publish new RS256 key…')
+    expect(html.match(/Make active…/g)).toHaveLength(2)
   })
 
   it('renders metered usage without any billing wording while billing is off', () => {

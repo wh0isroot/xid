@@ -3,8 +3,18 @@
 export const SIGNING_ALGS = ['ES256', 'RS256', 'PS256'] as const
 export type SigningAlg = (typeof SIGNING_ALGS)[number]
 
-// 四步轮换：active 当前签名 / next 已发布未签名 / retiring 旧公钥待删
-export const SIGNING_KEY_STATUSES = ['active', 'next', 'retiring'] as const
+// ID token uses a narrower allowlist than client assertions and DPoP.
+export const ID_TOKEN_SIGNING_ALGS = ['ES256', 'RS256'] as const
+export type IdTokenSigningAlg = (typeof ID_TOKEN_SIGNING_ALGS)[number]
+
+// Keep the default signer distinct even during a rolling upgrade.
+export const SIGNING_KEY_STATUSES = [
+  'active',
+  'next',
+  'id_token_active',
+  'id_token_next',
+  'retiring',
+] as const
 export type SigningKeyStatus = (typeof SIGNING_KEY_STATUSES)[number]
 
 // AES-256-GCM 密文分字段存 D1；私钥明文永不入库，仅 isolate 内短暂存在

@@ -47,6 +47,7 @@ export type IdTokenClaims = StandardClaims & {
   email?: string
   email_verified?: boolean
   name?: string
+  preferred_username?: string
 }
 
 // RBAC 注入 permissions/org_id 等；roles 不进 token

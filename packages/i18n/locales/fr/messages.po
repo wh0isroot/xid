@@ -987,8 +987,8 @@ msgid "{shownCount} of {allCount} users"
 msgstr "{shownCount} utilisateurs sur {allCount}"
 
 #: apps/console/src/routes/platform/PlatformSettings.tsx
-msgid "{signingAlg} keys that sign every token on {domain}. A new key is published automatically every 90 days; making it the active key is up to you, after apps have refreshed their key cache (1 hour)."
-msgstr "Clés {signingAlg} qui signent chaque jeton sur {domain}. Une nouvelle clé est publiée automatiquement tous les 90 jours ; c'est à vous d'en faire la clé active, une fois que les applications ont actualisé leur cache de clés (1 heure)."
+msgid "{signingAlg} is the default on {domain}. Apps can use RS256 for ID tokens. After 90 days, a replacement is published for each active key. You decide when to activate it."
+msgstr "Sur {domain}, l’algorithme par défaut est {signingAlg}. Les applications peuvent utiliser RS256 pour les jetons d’identité. Après 90 jours, une clé de remplacement est publiée pour chaque clé active. Vous choisissez quand l’activer."
 
 #: apps/console/src/routes/platform/PlatformAnnouncements.tsx
 msgid "{start} to {end}"
@@ -2233,6 +2233,10 @@ msgstr "Effet immédiat"
 #: apps/console/src/routes/users/UserFilterBar.tsx
 msgid "after {0}"
 msgstr "après {0}"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "After activation, apps can use {alg} for ID tokens. Existing apps keep their current settings."
+msgstr "Une fois la clé activée, les applications peuvent utiliser {alg} pour les jetons d’identité. Les paramètres des applications existantes restent inchangés."
 
 #: apps/console/src/routes/applications/app-protocol-sections.tsx
 msgid "After sign-out, return to"
@@ -7461,9 +7465,22 @@ msgstr "J'ai conservé ces codes en lieu sûr"
 msgid "I saved this key somewhere safe"
 msgstr "J'ai enregistré cette clé en lieu sûr"
 
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "ID token settings saved"
+msgstr "Paramètres des jetons d’identité enregistrés"
+
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "ID token signature or claims validation failed"
 msgstr "La validation de la signature ou des claims du jeton d'identité a échoué"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+#: apps/console/src/routes/applications/ApplicationDetail.tsx
+msgid "ID tokens"
+msgstr "Jetons d’identité"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "ID tokens only"
+msgstr "Jetons d’identité uniquement"
 
 #: apps/console/src/routes/platform/StatusIncidentDetail.tsx
 #: apps/site/src/lib/site-shell-messages.ts
@@ -7708,6 +7725,10 @@ msgstr "L'incident \"{title}\" est toujours ouvert"
 msgid "Incident history"
 msgstr "Historique des incidents"
 
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Include preferred_username"
+msgstr "Inclure preferred_username"
+
 #: apps/console/src/routes/users/CreateUserDialog.tsx
 msgid "Include the country code, for example +1 415 555 0100."
 msgstr "Indiquez l'indicatif du pays, par exemple +33 1 23 45 67 89."
@@ -7719,6 +7740,10 @@ msgstr "Inclure l'ID de session (sid) dans le jeton de déconnexion"
 #: apps/site/src/lib/pricing-surface.ts
 msgid "Included"
 msgstr "Inclus"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Includes the account username only when the user grants the profile scope. The subject (sub) stays the same."
+msgstr "Le nom d’utilisateur du compte est inclus uniquement si l’utilisateur autorise la portée profile. Le sujet (sub) reste le même."
 
 #: apps/console/src/routes/platform/PlatformAnnouncements.tsx
 msgid "Information"
@@ -9442,6 +9467,10 @@ msgstr "Jamais"
 msgid "Never signed in"
 msgstr "Jamais connecté"
 
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "New {alg} tokens use {kid}. The previous key {previousKid} stays in JWKS until its tokens expire."
+msgstr "La clé {kid} signe les nouveaux jetons {alg}. L’ancienne clé {previousKid} reste dans le JWKS jusqu’à l’expiration des jetons qu’elle a signés."
+
 #: apps/console/src/routes/org/OrgAuthPolicy.tsx
 msgid "New accounts allowed"
 msgstr "Nouveaux comptes autorisés"
@@ -9494,14 +9523,6 @@ msgstr "Nouveau sur {org} ?"
 #: apps/console/src/routes/org/BrandPreview.tsx
 msgid "New to {orgName}?"
 msgstr "Nouveau sur {orgName} ?"
-
-#: apps/console/src/routes/platform/SigningKeysSection.tsx
-msgid "New tokens are signed with {kid} right away."
-msgstr "Les nouveaux jetons sont signés avec {kid} immédiatement."
-
-#: apps/console/src/routes/platform/SigningKeysSection.tsx
-msgid "New tokens are signed with {kid} right away. {previousKid} keeps verifying the tokens it already signed until they expire, then leaves JWKS."
-msgstr "Les nouveaux jetons sont signés avec {kid} immédiatement. {previousKid} continue de vérifier les jetons déjà signés jusqu'à leur expiration, puis quitte JWKS."
 
 #: apps/console/src/routes/org/WebhookDetail.tsx
 msgid "Newest first, {pageSize} per page."
@@ -10585,6 +10606,10 @@ msgstr "Seuls les événements choisis sont envoyés à ce point de terminaison.
 #: apps/console/src/components/PlatformOrganizationPicker.tsx
 msgid "Only the first matches are listed. Refine the search to narrow them."
 msgstr "Seuls les premiers résultats sont affichés. Affinez la recherche pour les réduire."
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Only the public key appears in JWKS. After one hour you can activate it for apps using RS256. The default key stays active."
+msgstr "Seule la clé publique apparaît dans le JWKS. Après une heure, vous pouvez l’activer pour les applications utilisant RS256. La clé par défaut reste active."
 
 #: apps/server/src/routes/consent/index.tsx
 msgid "Only you decide what {app} can see."
@@ -12096,6 +12121,18 @@ msgstr "Vue publique de l'organisation"
 msgid "Publish"
 msgstr "Publier"
 
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Publish a new RS256 key?"
+msgstr "Publier une nouvelle clé RS256 ?"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Publish key"
+msgstr "Publier la clé"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Publish new RS256 key…"
+msgstr "Publier une nouvelle clé RS256…"
+
 #: apps/console/src/routes/org/OrgBranding.tsx
 msgid "Published {published} by {name}. Nothing unpublished."
 msgstr "Publié {published} par {name}. Rien de non publié."
@@ -13414,6 +13451,10 @@ msgstr "Routage"
 msgid "RP-initiated logout with registered post logout redirects."
 msgstr "Déconnexion initiée par le RP avec redirections post-déconnexion enregistrées."
 
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "RS256 public key published"
+msgstr "Clé publique RS256 publiée"
+
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Ruby"
 msgstr "Ruby"
@@ -13603,6 +13644,10 @@ msgstr "Enregistrer les événements"
 #: apps/console/src/routes/applications/app-protocol-sections.tsx
 msgid "Save grants and tokens"
 msgstr "Enregistrer les types d'octroi et jetons"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Save ID token settings"
+msgstr "Enregistrer les paramètres des jetons d’identité"
 
 #: apps/server/src/routes/account/PasskeyDialogs.tsx
 msgid "Save name"
@@ -14964,6 +15009,10 @@ msgstr "Webhooks signés, journal d'audit chaîné par hachage"
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "signIn(options?) runs the full redirect flow; handleRedirect(url) processes a deep-link callback; signInState reports idle, pending, complete, cancelled, or error"
 msgstr "signIn(options?) exécute le flux de redirection complet ;handleRedirect(url) traite un callback deeplink ; signInState rapporteidle, pending, complete, cancelled ou error"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Signing algorithm"
+msgstr "Algorithme de signature"
 
 #: apps/console/src/routes/org/OrgOutboundSso.tsx
 #: apps/console/src/routes/org/SsoConnectionPanels.tsx
@@ -16467,6 +16516,10 @@ msgstr "Voici les méthodes de votre compte acceptées par {org}."
 msgid "These are the methods on your account."
 msgstr "Voici les méthodes de votre compte."
 
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "These settings apply only to this app. Access tokens still use the default key."
+msgstr "Ces paramètres concernent uniquement cette application. Les jetons d’accès utilisent toujours la clé par défaut."
+
 #: apps/server/src/routes/account/DeleteAccountPage.tsx
 msgid "These stop working: {list}."
 msgstr "Ceci cesse de fonctionner : {list}."
@@ -16519,6 +16572,10 @@ msgstr "Cette adresse est utilisée dans {count} organisations. {app} s'ouvrira 
 #: apps/server/src/routes/sign-in/RoutingSteps.tsx
 msgid "This address is used in {count} organizations. Choose where to sign in."
 msgstr "Cette adresse est utilisée dans {count} organisations. Choisissez où vous connecter."
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "This app does not allow the profile scope."
+msgstr "Cette application n’autorise pas la portée profile."
 
 #: apps/server/src/routes/consent/index.tsx
 msgid "This authorization request is missing or has expired. Start again from the app."
@@ -16873,6 +16930,10 @@ msgstr "Jusqu'à la séquence"
 #: apps/server/src/routes/sign-in/method-copy.tsx
 msgid "To the number ending in {last}"
 msgstr "Au numéro se terminant par {last}"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "To use RS256, an instance manager must first activate an RS256 key."
+msgstr "Pour utiliser RS256, un gestionnaire d’instance doit d’abord activer une clé RS256."
 
 #: apps/console/src/routes/platform/PlatformOverviewMetrics.tsx
 msgid "Today against yesterday"

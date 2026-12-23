@@ -987,8 +987,8 @@ msgid "{shownCount} of {allCount} users"
 msgstr "사용자 {allCount}명 중 {shownCount}명"
 
 #: apps/console/src/routes/platform/PlatformSettings.tsx
-msgid "{signingAlg} keys that sign every token on {domain}. A new key is published automatically every 90 days; making it the active key is up to you, after apps have refreshed their key cache (1 hour)."
-msgstr "{domain}의 모든 토큰에 서명하는 {signingAlg} 키입니다. 새 키는 90일마다 자동으로 게시되며, 앱이 키 캐시를 갱신한 뒤(1시간) 활성 키로 전환할지는 직접 결정합니다."
+msgid "{signingAlg} is the default on {domain}. Apps can use RS256 for ID tokens. After 90 days, a replacement is published for each active key. You decide when to activate it."
+msgstr "{domain}의 기본 서명 알고리즘은 {signingAlg}입니다. 앱은 ID 토큰에 RS256을 사용할 수 있습니다. 각 키를 활성화한 지 90일이 지나면 교체용 키가 게시됩니다. 활성화 시점은 직접 결정할 수 있습니다."
 
 #: apps/console/src/routes/platform/PlatformAnnouncements.tsx
 msgid "{start} to {end}"
@@ -2233,6 +2233,10 @@ msgstr "즉시 적용"
 #: apps/console/src/routes/users/UserFilterBar.tsx
 msgid "after {0}"
 msgstr "{0} 이후"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "After activation, apps can use {alg} for ID tokens. Existing apps keep their current settings."
+msgstr "활성화하면 앱에서 ID 토큰에 {alg}을(를) 사용할 수 있습니다. 기존 앱의 설정은 그대로 유지됩니다."
 
 #: apps/console/src/routes/applications/app-protocol-sections.tsx
 msgid "After sign-out, return to"
@@ -7461,9 +7465,22 @@ msgstr "이 코드를 안전한 곳에 저장했습니다"
 msgid "I saved this key somewhere safe"
 msgstr "이 키를 안전한 곳에 저장했습니다"
 
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "ID token settings saved"
+msgstr "ID 토큰 설정을 저장했습니다"
+
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "ID token signature or claims validation failed"
 msgstr "ID token signature 또는 claims 검증 실패"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+#: apps/console/src/routes/applications/ApplicationDetail.tsx
+msgid "ID tokens"
+msgstr "ID 토큰"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "ID tokens only"
+msgstr "ID 토큰 전용"
 
 #: apps/console/src/routes/platform/StatusIncidentDetail.tsx
 #: apps/site/src/lib/site-shell-messages.ts
@@ -7708,6 +7725,10 @@ msgstr "인시던트 \"{title}\"이(가) 아직 열려 있습니다"
 msgid "Incident history"
 msgstr "인시던트 이력"
 
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Include preferred_username"
+msgstr "preferred_username 포함"
+
 #: apps/console/src/routes/users/CreateUserDialog.tsx
 msgid "Include the country code, for example +1 415 555 0100."
 msgstr "국가 코드를 포함하세요. 예: +82 2 1234 5678."
@@ -7719,6 +7740,10 @@ msgstr "로그아웃 토큰에 세션 ID(sid) 포함"
 #: apps/site/src/lib/pricing-surface.ts
 msgid "Included"
 msgstr "포함"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Includes the account username only when the user grants the profile scope. The subject (sub) stays the same."
+msgstr "사용자가 profile 범위를 허용한 경우에만 계정의 사용자 이름을 포함합니다. 주체 식별자(sub)는 변경되지 않습니다."
 
 #: apps/console/src/routes/platform/PlatformAnnouncements.tsx
 msgid "Information"
@@ -9442,6 +9467,10 @@ msgstr "없음"
 msgid "Never signed in"
 msgstr "로그인한 적 없음"
 
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "New {alg} tokens use {kid}. The previous key {previousKid} stays in JWKS until its tokens expire."
+msgstr "새 {alg} 토큰은 {kid} 키로 서명합니다. 이전 키 {previousKid}은(는) 해당 키로 서명한 토큰이 모두 만료될 때까지 JWKS에 남습니다."
+
 #: apps/console/src/routes/org/OrgAuthPolicy.tsx
 msgid "New accounts allowed"
 msgstr "새 계정 허용"
@@ -9494,14 +9523,6 @@ msgstr "{org}이(가) 처음이신가요?"
 #: apps/console/src/routes/org/BrandPreview.tsx
 msgid "New to {orgName}?"
 msgstr "{orgName}이(가) 처음이신가요?"
-
-#: apps/console/src/routes/platform/SigningKeysSection.tsx
-msgid "New tokens are signed with {kid} right away."
-msgstr "새 토큰은 즉시 {kid}(으)로 서명됩니다."
-
-#: apps/console/src/routes/platform/SigningKeysSection.tsx
-msgid "New tokens are signed with {kid} right away. {previousKid} keeps verifying the tokens it already signed until they expire, then leaves JWKS."
-msgstr "새 토큰은 즉시 {kid}(으)로 서명됩니다. {previousKid}은(는) 이미 서명한 토큰이 만료될 때까지 계속 검증한 뒤 JWKS에서 빠집니다."
 
 #: apps/console/src/routes/org/WebhookDetail.tsx
 msgid "Newest first, {pageSize} per page."
@@ -10585,6 +10606,10 @@ msgstr "선택한 이벤트만 이 엔드포인트로 보냅니다."
 #: apps/console/src/components/PlatformOrganizationPicker.tsx
 msgid "Only the first matches are listed. Refine the search to narrow them."
 msgstr "처음 일치하는 항목만 표시합니다. 검색어를 구체적으로 입력해 범위를 좁히세요."
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Only the public key appears in JWKS. After one hour you can activate it for apps using RS256. The default key stays active."
+msgstr "JWKS에는 공개 키만 표시됩니다. 한 시간 후에 RS256을 사용하는 앱에 이 키를 활성화할 수 있습니다. 기본 키는 계속 활성 상태로 유지됩니다."
 
 #: apps/server/src/routes/consent/index.tsx
 msgid "Only you decide what {app} can see."
@@ -12096,6 +12121,18 @@ msgstr "공개 조직 보기"
 msgid "Publish"
 msgstr "게시"
 
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Publish a new RS256 key?"
+msgstr "새 RS256 키를 게시할까요?"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Publish key"
+msgstr "키 게시"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Publish new RS256 key…"
+msgstr "새 RS256 키 게시…"
+
 #: apps/console/src/routes/org/OrgBranding.tsx
 msgid "Published {published} by {name}. Nothing unpublished."
 msgstr "{published}에 {name}님이 게시함. 게시하지 않은 변경 사항이 없습니다."
@@ -13414,6 +13451,10 @@ msgstr "라우팅"
 msgid "RP-initiated logout with registered post logout redirects."
 msgstr "등록된 로그아웃 후 리디렉션을 사용하는 RP 시작 로그아웃입니다."
 
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "RS256 public key published"
+msgstr "RS256 공개 키를 게시했습니다"
+
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Ruby"
 msgstr "Ruby"
@@ -13603,6 +13644,10 @@ msgstr "이벤트 저장"
 #: apps/console/src/routes/applications/app-protocol-sections.tsx
 msgid "Save grants and tokens"
 msgstr "그랜트 유형과 토큰 저장"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Save ID token settings"
+msgstr "ID 토큰 설정 저장"
 
 #: apps/server/src/routes/account/PasskeyDialogs.tsx
 msgid "Save name"
@@ -14964,6 +15009,10 @@ msgstr "서명된 Webhook, 해시 체인 감사 로그"
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "signIn(options?) runs the full redirect flow; handleRedirect(url) processes a deep-link callback; signInState reports idle, pending, complete, cancelled, or error"
 msgstr "signIn(options?)은 전체 리디렉션 흐름을 실행합니다. handleRedirect(url)는 딥 링크 콜백을 처리합니다. signInState는 idle, pending, complete, cancelled, error를 보고합니다."
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Signing algorithm"
+msgstr "서명 알고리즘"
 
 #: apps/console/src/routes/org/OrgOutboundSso.tsx
 #: apps/console/src/routes/org/SsoConnectionPanels.tsx
@@ -16467,6 +16516,10 @@ msgstr "내 계정의 방법 중 {org}에서 허용하는 방법입니다."
 msgid "These are the methods on your account."
 msgstr "내 계정의 방법입니다."
 
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "These settings apply only to this app. Access tokens still use the default key."
+msgstr "이 설정은 이 앱에만 적용됩니다. 액세스 토큰은 계속 기본 키를 사용합니다."
+
 #: apps/server/src/routes/account/DeleteAccountPage.tsx
 msgid "These stop working: {list}."
 msgstr "다음이 작동하지 않게 됩니다: {list}."
@@ -16519,6 +16572,10 @@ msgstr "이 주소는 {count}개 조직에서 사용됩니다. {app}은(는) 선
 #: apps/server/src/routes/sign-in/RoutingSteps.tsx
 msgid "This address is used in {count} organizations. Choose where to sign in."
 msgstr "이 주소는 {count}개 조직에서 사용됩니다. 로그인할 곳을 선택하세요."
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "This app does not allow the profile scope."
+msgstr "이 앱은 profile 범위를 허용하지 않습니다."
 
 #: apps/server/src/routes/consent/index.tsx
 msgid "This authorization request is missing or has expired. Start again from the app."
@@ -16873,6 +16930,10 @@ msgstr "종료 시퀀스"
 #: apps/server/src/routes/sign-in/method-copy.tsx
 msgid "To the number ending in {last}"
 msgstr "끝자리가 {last}인 번호로"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "To use RS256, an instance manager must first activate an RS256 key."
+msgstr "RS256을 사용하려면 먼저 인스턴스 관리자가 RS256 키를 활성화해야 합니다."
 
 #: apps/console/src/routes/platform/PlatformOverviewMetrics.tsx
 msgid "Today against yesterday"

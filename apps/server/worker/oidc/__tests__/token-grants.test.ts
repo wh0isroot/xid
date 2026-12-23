@@ -27,6 +27,7 @@ async function makeGrantContext(over: Partial<TokenContext> = {}): Promise<Token
     signer,
     client: {
       clientType: 'confidential',
+      idTokenSignedAlg: 'ES256',
       allowedScopes: ['openid', 'profile'],
       accessTokenTtlSec: 3600,
       requirePkce: false,

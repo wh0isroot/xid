@@ -67,10 +67,13 @@ export async function generateTenantSigningKey(options: {
     (await crypto.subtle.exportKey('pkcs8', pair.privateKey)) as ArrayBuffer,
   )
 
-  const blob = await envelopeEncrypt(pkcs8, options.kekRaw, options.kekVersion)
-  pkcs8.fill(0) // 清零明文私钥
-
-  const encryptedPrivateKey = toEnvelopeEncryptedKey(blob, options.kid, alg)
+  let encryptedPrivateKey: EnvelopeEncryptedKey
+  try {
+    const blob = await envelopeEncrypt(pkcs8, options.kekRaw, options.kekVersion)
+    encryptedPrivateKey = toEnvelopeEncryptedKey(blob, options.kid, alg)
+  } finally {
+    pkcs8.fill(0)
+  }
   const signingKey = await loadSigningKey(encryptedPrivateKey, options.kekRaw)
 
   return {
@@ -84,16 +87,17 @@ export async function loadSigningKey(
   kekRaw: Uint8Array,
 ): Promise<CryptoKey> {
   const pkcs8 = await envelopeDecrypt(encrypted, kekRaw)
-  const params = algParams(encrypted.alg)
-  const key = await crypto.subtle.importKey(
-    'pkcs8',
-    toBufferSource(pkcs8),
-    params.importPrivate,
-    false,
-    ['sign'],
-  )
-  pkcs8.fill(0) // 清零明文私钥
-  return key
+  try {
+    return await crypto.subtle.importKey(
+      'pkcs8',
+      toBufferSource(pkcs8),
+      algParams(encrypted.alg).importPrivate,
+      false,
+      ['sign'],
+    )
+  } finally {
+    pkcs8.fill(0)
+  }
 }
 
 // 四步轮换纯状态机(不碰 DB):publish_next -> promote_active -> retire_old。
@@ -116,11 +120,14 @@ export function planRotation(
     ]
   }
   if (step === 'promote_active') {
+    const target = current.find((key) => key.kid === targetKid)
+    if (target?.status !== 'next' && target?.status !== 'id_token_next') return [...current]
+    const active = target.status === 'id_token_next' ? 'id_token_active' : 'active'
     return current.map((k) => {
-      if (k.kid === targetKid) return { kid: k.kid, status: 'active' as const }
-      if (k.status === 'active') return { kid: k.kid, status: 'retiring' as const }
+      if (k.kid === targetKid) return { kid: k.kid, status: active }
+      if (k.status === active) return { kid: k.kid, status: 'retiring' as const }
       return { kid: k.kid, status: k.status }
     })
   }
-  return current.filter((k) => k.kid !== targetKid).map((k) => ({ kid: k.kid, status: k.status }))
+  return current.filter((k) => k.kid !== targetKid || k.status !== 'retiring')
 }
