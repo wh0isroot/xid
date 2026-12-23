@@ -1,9 +1,10 @@
 // Discovery:openid-configuration 与 oauth-authorization-server 合并输出,避免两份元数据漂移;字段均从 TenantContext 派生。
 
-import { SIGNING_ALGS } from '@xid-kit/types'
+import { ID_TOKEN_SIGNING_ALGS, SIGNING_ALGS } from '@xid-kit/types'
 import type { SigningAlg, TenantContext } from '@xid-kit/types'
 import { ALLOWED_DPOP_ALGS } from './dpop'
 import { STANDARD_OIDC_SCOPES } from './scopes'
+import { idTokenSigningKey } from './tokens'
 
 const RESPONSE_TYPES = ['code', 'code id_token'] as const
 const RESPONSE_MODES = ['query', 'fragment', 'form_post', 'query.jwt', 'fragment.jwt'] as const
@@ -180,8 +181,6 @@ export function buildProtectedResourceMetadata(input: {
   }
 }
 
-function signingAlgsOf(ctx: TenantContext): readonly SigningAlg[] {
-  const seen = new Set<SigningAlg>([ctx.signingKeys.defaultAlg])
-  for (const k of ctx.signingKeys.keys) seen.add(k.alg)
-  return [...seen]
+export function signingAlgsOf(ctx: TenantContext): readonly SigningAlg[] {
+  return ID_TOKEN_SIGNING_ALGS.filter((alg) => idTokenSigningKey(ctx, alg) !== undefined)
 }

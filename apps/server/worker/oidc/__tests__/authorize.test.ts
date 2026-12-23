@@ -1249,6 +1249,7 @@ describe('/authorize errors', () => {
     const { ctx, kekB64 } = await buildTestTenant()
     const { app, env, capture } = setup(
       {
+        users: [{ id: 'u_1', tenant_id: 't_1', status: 'active', deleted_at: null }],
         applications: [
           appRow({ allowed_response_types: JSON.stringify(['code', 'code id_token']) }),
         ],
@@ -1288,6 +1289,7 @@ describe('/authorize errors', () => {
     const { ctx, kekB64 } = await buildTestTenant()
     const { app, env } = setup(
       {
+        users: [{ id: 'u_1', tenant_id: 't_1', status: 'active', deleted_at: null }],
         applications: [
           appRow({
             allowed_response_types: JSON.stringify(['code', 'code id_token']),
@@ -1322,6 +1324,7 @@ describe('/authorize errors', () => {
     }
     const { app: app2, env: env2 } = setup(
       {
+        users: [{ id: 'u_1', tenant_id: 't_1', status: 'active', deleted_at: null }],
         applications: [
           appRow({
             allowed_response_types: JSON.stringify(['code', 'code id_token']),

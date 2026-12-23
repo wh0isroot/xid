@@ -654,6 +654,55 @@ node apps/server/scripts/assert-migration-compatibility.mjs
 
 A schema change must add a new migration. Never edit an existing baseline file.
 
+### ID token signing
+
+Migration `0033_id_token_signing.sql` adds a default-off application flag and a unique index for
+the additional signing slots. It leaves the active ES256 key, existing key IDs, grants, owners and
+application credentials in place. Dynamic client registration still defaults to ES256. Configure
+RS256 through the management API or Console.
+
+1. Before approving a release, verify the target instance, the current Worker versions and bindings,
+   routes, WAF rules and D1 migration history. Check that existing applications use ES256. Investigate
+   any other stored algorithm before upgrading. Keep a restorable, access-controlled D1 backup and
+   independent copies of the original `KEK` and `PEPPER` in secret storage. Stop on unexpected
+   migrations or missing recovery material. Do not bootstrap, reset or rotate the default key.
+2. Use [Workers Builds](#cloudflare-workers-builds) after review and isolated tests. Confirm
+   `keep_vars=true` in Core's generated configuration. Wait for Core and Console to run the reviewed
+   version everywhere before publishing a key. Check discovery and the existing ES256 `kid` first.
+3. As an instance manager, use **Signing keys** to publish an RS256 key. The corresponding operation
+   is `POST /v1/platform/signing-keys` with `{"alg":"RS256"}`. The Worker generates the key and
+   encrypts its private part under the existing KEK. Inspect only public metadata. Confirm both keys
+   at the issuer's `jwks_uri` and wait at least one hour, longer for relying parties with longer
+   caches. Activate only the new `idTokenOnly` key with
+   `POST /v1/platform/signing-keys/{kid}/activate`. Both operations require fresh step-up.
+   Discovery now advertises ES256 and RS256.
+4. Read `GET /v1/applications/{id}` for the approved application using its internal ID. Record the
+   two original settings. Confirm the app already allows `openid profile` and that the user grants
+   both. In **ID tokens**, select RS256 and enable `preferred_username`, or send only this
+   `PATCH /v1/applications/{id}` body.
+
+   ```json
+   { "id_token_signed_alg": "RS256", "id_token_include_preferred_username": true }
+   ```
+
+5. Read the settings back. Verify a real sign-in only for the approved app. Validate the signature,
+   `kid`, `alg`, `iss`, `aud`, `nonce`, unchanged `sub` and scoped username. Access tokens keep
+   the default signer. Never log cookies, tokens, usernames or private material. The issuer omits the
+   username without the profile grant or a nonblank stored username. Missing or inactive users cannot
+   obtain tokens.
+
+For rotation, the daily job publishes a replacement after 90 days. An explicit earlier replacement
+requires `{"alg":"RS256","replaceKid":"<current-rsa-kid>"}`. Wait for JWKS caches and activate as
+above. Only the previous RS256 key enters `retiring`. It remains available for verification for at
+least the maximum token lifetime plus the JWKS cache window (currently 24 hours plus one hour).
+
+To roll back, restore only the recorded settings on that application, normally
+`{"id_token_signed_alg":"ES256","id_token_include_preferred_username":false}`. Verify the ES256
+sign-in again. Leave the additional keys, migration and grants intact. A version before 0033 can
+omit the additional public keys. Before a [Worker rollback](#rollback), stop all RS256 issuance and
+allow the full retention window after the last such token. If other apps depend on RS256, keep the
+compatible Worker and resolve the incident before reverting code.
+
 ### Invitation token cutover in migration 0006
 
 Migration `0006_expire_legacy_invitation_tokens.sql` is an explicit security cutover. Invitation
@@ -680,7 +729,7 @@ expired invitation history is not changed.
 
 Collapsing a migration chain, or starting over, means wiping the live D1 and rebuilding it. That discards every row of production data, it is a one-off operation, and the routine flow above does not apply to it. Confirm these four things before you start.
 
-**1. The signing keys go with the database.** `instance_signing_keys` lives in D1, so a rebuild plus bootstrap mints a brand new kid. Every access token, ID token and refresh token issued before the rebuild fails verification, so every RP session and every SDK session dies and users must sign in again. That is expected, not a defect. There is no stale-cache risk on your side: the JWKS cache key is `jwks:{issuer}:{activeKid}` (it contains the kid, see `apps/server/worker/oidc/jwks.ts`) and the discovery cache key is `discovery:{tenantId}:{issuer}`, so a new tenant id simply lands on a new key. The risk is on the RP side: relying parties and third-party libraries cache JWKS on their own TTL (this repository defaults to `JWKS_CACHE_TTL_SEC = 3600`), and until they refresh, newly signed tokens are rejected as an unknown kid. If you have RPs connected, tell them to refresh JWKS or wait one TTL cycle.
+**1. The signing keys go with the database.** `instance_signing_keys` lives in D1, so a rebuild plus bootstrap mints a brand new kid. Every access token, ID token and refresh token issued before the rebuild fails verification, so every RP session and every SDK session dies and users must sign in again. That is expected, not a defect. Core caches JWKS by issuer and a digest of the complete public key set, and discovery by tenant, issuer and active ID token algorithms. The risk is on the RP side: relying parties and third-party libraries cache JWKS on their own TTL (this repository defaults to `JWKS_CACHE_TTL_SEC = 3600`), and until they refresh, newly signed tokens are rejected as an unknown kid. If you have RPs connected, tell them to refresh JWKS or wait one TTL cycle.
 
 **2. Do not clear the Durable Objects, and never reuse the old org id.** Every DO instance name derives from a tenant id or user id (`audit-seq:{tenantId}`, `metering:{tenantId}`, `session:{userId}`, and the rate limit keys likewise). Once bootstrap mints new ids, the old DOs are never addressed again; the fresh `AuditSeqDO` has empty storage, its constructor finds no `next` or `last_hash`, so `initialize()` reads back an empty D1 and the chain restarts at seq 1 with `prev_hash` at GENESIS. The chain is clean by construction. Reusing the pre-rebuild org id does the opposite: it re-addresses the old DO, whose storage still holds a `next` and a `last_hash` pointing at rows that no longer exist. The constructor sees that storage, sets `initialized=true` and skips `initialize()`, so the new chain continues from the old seq with a dangling `prev_hash`. That corrupts the audit chain permanently, and chain validation cannot detect it. Durable Objects also cannot be wiped through a wrangler migration; the reasoning is in the comment above `migrations` in `apps/server/wrangler.jsonc`.
 

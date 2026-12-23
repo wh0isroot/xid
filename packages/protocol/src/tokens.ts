@@ -7,11 +7,13 @@ import type {
   AuthorizationDetails,
   ConfirmationClaim,
   IdTokenClaims,
+  SigningKeyMaterial,
   OrganizationMembershipRole,
   SigningAlg,
   TenantContext,
 } from '@xid-kit/types'
-import { base64UrlEncode, signJwt } from '@xid-kit/crypto'
+import { ID_TOKEN_SIGNING_ALGS } from '@xid-kit/types'
+import { base64UrlEncode, buildJwks, importJwkForVerify, signJwt, verifyJwt } from '@xid-kit/crypto'
 
 const encoder = new TextEncoder()
 const DEFAULT_ACCESS_TTL_SEC = 3600
@@ -21,6 +23,36 @@ function activeKey(ctx: TenantContext): { kid: string; alg: SigningAlg } {
   const material = ctx.signingKeys.keys.find((k) => k.kid === kid)
   const alg = material?.alg ?? ctx.signingKeys.defaultAlg
   return { kid, alg }
+}
+
+// Only the issuer's configured active signer for this exact algorithm is eligible.
+// Next and retiring keys are visible to verifiers, never to the signing path.
+export function idTokenSigningKey(ctx: TenantContext, alg: string): SigningKeyMaterial | undefined {
+  if (!ID_TOKEN_SIGNING_ALGS.some((allowed) => allowed === alg)) return undefined
+  const matches = ctx.signingKeys.keys.filter(
+    (key) =>
+      key.alg === alg &&
+      ((key.status === 'active' && key.kid === ctx.signingKeys.activeKid) ||
+        (key.status === 'id_token_active' && key.alg === 'RS256')),
+  )
+  const key = matches[0]
+  return matches.length === 1 && key && isIdTokenKeyMaterial(key) ? key : undefined
+}
+
+// Shared metadata checks for staging and issuance. Only idTokenSigningKey
+// selects a signer, and it never selects pending keys.
+export function isIdTokenKeyMaterial(key: SigningKeyMaterial): boolean {
+  const { publicKeyJwk: jwk, encryptedPrivateKey: encrypted, alg, kid } = key
+  if (!kid || encrypted.kid !== kid || encrypted.alg !== alg) return false
+  if (!jwk || typeof jwk !== 'object' || jwk.d !== undefined) return false
+  if (jwk.alg !== undefined && jwk.alg !== alg) return false
+  if (jwk.use !== undefined && jwk.use !== 'sig') return false
+  if (jwk.key_ops && !jwk.key_ops.includes('verify')) return false
+  if ('kid' in jwk && jwk.kid !== kid) return false
+  if (alg === 'ES256') {
+    return Boolean(jwk.kty === 'EC' && jwk.crv === 'P-256' && jwk.x && jwk.y)
+  }
+  return Boolean(alg === 'RS256' && jwk.kty === 'RSA' && jwk.n && jwk.e)
 }
 
 // at_hash / c_hash:SHA-256 左半 base64url(OIDC Core 3.1.3.6)。
@@ -34,6 +66,7 @@ export type AuthSubject = {
   email?: string
   emailVerified?: boolean
   name?: string
+  preferredUsername?: string
 }
 
 export type AuthContext = {
@@ -44,17 +77,17 @@ export type AuthContext = {
   sid?: string
 }
 
-function applyScopeClaims(
-  target: { email?: string; email_verified?: boolean; name?: string },
-  scope: string,
-  subject: AuthSubject,
-): void {
+function applyScopeClaims(target: IdTokenClaims, scope: string, subject: AuthSubject): void {
   const scopes = new Set(scope.split(' ').filter(Boolean))
   if (scopes.has('email') && subject.email !== undefined) {
     target.email = subject.email
     if (subject.emailVerified !== undefined) target.email_verified = subject.emailVerified
   }
-  if (scopes.has('profile') && subject.name !== undefined) target.name = subject.name
+  if (!scopes.has('profile')) return
+  if (subject.name !== undefined) target.name = subject.name
+  if (scopes.has('openid') && subject.preferredUsername?.trim()) {
+    target.preferred_username = subject.preferredUsername
+  }
 }
 
 function applyAuthClaims(
@@ -177,6 +210,37 @@ export async function signClaims(
 ): Promise<string> {
   const { kid, alg } = activeKey(ctx)
   return signJwt({ header: { alg, kid }, payload }, signingKey)
+}
+
+// Use the same signer for the JOSE header and the private-key operation. The instance
+// default can be a different key even on the very same token response.
+export async function signIdTokenClaims(
+  ctx: TenantContext,
+  signer: { kid: string; alg: SigningAlg; privateKey: CryptoKey },
+  payload: IdTokenClaims,
+): Promise<string> {
+  const key = idTokenSigningKey(ctx, signer.alg)
+  if (!key || key.kid !== signer.kid || payload.iss !== ctx.issuer) {
+    throw new Error('ID token signer does not match issuer')
+  }
+  const token = await signJwt(
+    { header: { alg: key.alg, kid: key.kid }, payload },
+    signer.privateKey,
+  )
+  // Detect a mismatched encrypted RSA key / public JWK before returning an
+  // unverifiable ID token. Do not consult client keys or JWT-supplied URLs.
+  if (key.alg === 'RS256') {
+    const [jwk] = buildJwks([key]).keys
+    if (!jwk) throw new Error('Missing issuer public key')
+    const publicKey = await importJwkForVerify(jwk)
+    const checked = await verifyJwt(
+      token,
+      { keys: [{ kid: key.kid, alg: key.alg, publicKey }] },
+      { expectedIssuer: ctx.issuer, ...(payload.azp ? { expectedAudience: payload.azp } : {}) },
+    )
+    if (!checked.ok) throw new Error('ID token signature does not match issuer key')
+  }
+  return token
 }
 
 // RFC9068:access token 使用 typ=at+jwt,避免与 ID Token 混用。

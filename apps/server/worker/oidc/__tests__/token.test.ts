@@ -285,6 +285,178 @@ async function dpopProofAndJkt(input: {
   return { proof: `${signingInput}.${b64url(sig)}`, jkt: b64url(digest) }
 }
 
+describe('/token ID token policy', () => {
+  const client = { client_id: CLIENT_ID, client_secret: CLIENT_SECRET }
+
+  async function exchange(
+    data: Awaited<ReturnType<typeof buildTestTenant>>,
+    application: Record<string, unknown>,
+    users: Record<string, unknown>[],
+    scope = 'openid profile',
+  ) {
+    const verifier = generateCodeVerifier()
+    const { app, env, capture } = await setup(
+      {
+        applications: [await appRow(application)],
+        users,
+        authorization_codes: [
+          codeRow({
+            scope,
+            code_challenge: await computeS256Challenge(verifier),
+            code_challenge_method: 'S256',
+          }),
+        ],
+      },
+      data.ctx,
+      data.kekB64,
+    )
+    const res = await postForm(app, env, {
+      ...client,
+      grant_type: 'authorization_code',
+      code: 'ac_test_code',
+      redirect_uri: 'https://rp.example/cb',
+      code_verifier: verifier,
+      id_token_signed_alg: 'ES256',
+      preferred_username: 'injected',
+    })
+    return { res, capture, body: (await res.json()) as Record<string, string> }
+  }
+
+  it('signs the scoped tenant username with RSA and leaves ES access-token claims unchanged', async () => {
+    const data = await buildTestTenant('id_token_active')
+    const { ctx } = data
+    const profile = {
+      id_token_signed_alg: 'RS256',
+      id_token_include_preferred_username: 1,
+      custom_claims_config: JSON.stringify({
+        sub: 'injected',
+        preferred_username: 'injected',
+        iss: 'https://invalid.example',
+        aud: 'injected',
+        nonce: 'injected',
+        admin: true,
+      }),
+    }
+    const username = `user-${crypto.randomUUID()}`
+    const { res, body } = await exchange(data, profile, [activeUserRow({ username })])
+    expect(res.status).toBe(200)
+    const rsa = ctx.signingKeys.keys[1]!
+    const publicKey = await importJwkForVerify({
+      ...rsa.publicKeyJwk,
+      kid: rsa.kid,
+      alg: rsa.alg,
+      use: 'sig',
+    })
+    const result = await verifyJwt(
+      body['id_token']!,
+      { keys: [{ kid: rsa.kid, alg: rsa.alg, publicKey }] },
+      { expectedIssuer: ctx.issuer, expectedAudience: CLIENT_ID },
+    )
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        header: { alg: 'RS256', kid: rsa.kid },
+        payload: { sub: USER_ID, preferred_username: username, nonce: 'n_123', azp: CLIENT_ID },
+      },
+    })
+    if (result.ok) expect(result.value.payload).not.toHaveProperty('admin')
+    const access = await verifyAccessPayload(ctx, body['access_token']!)
+    expect(access).not.toHaveProperty('preferred_username')
+    expect(access).toMatchObject({ sub: USER_ID, tenant_id: ctx.tenantId })
+    const wrong = await verifyJwt(body['id_token']!, {
+      keys: [{ kid: 'wrong', alg: rsa.alg, publicKey }],
+    })
+    expect(wrong.ok).toBe(false)
+    const other = await buildTestTenant('id_token_active')
+    const mismatch = other.ctx.signingKeys.keys[1]!
+    rsa.publicKeyJwk = mismatch.publicKeyJwk
+    const rejected = await exchange(data, profile, [activeUserRow({ username })])
+    expect(rejected.res.status).toBe(500)
+    expect(rejected.body).not.toHaveProperty('id_token')
+    expect(rejected.body).not.toHaveProperty('access_token')
+  })
+
+  it.each([
+    ['openid profile', 0, 'sample'],
+    ['openid', 1, 'sample'],
+    ['openid profile.read', 1, 'sample'],
+    ['openid profile', 1, '  '],
+    ['openid profile', 1, null],
+  ] as const)(
+    'omits an ungranted or absent username (%s, %s, %s)',
+    async (scope, optIn, username) => {
+      const data = await buildTestTenant()
+      const { res, body } = await exchange(
+        data,
+        {
+          id_token_include_preferred_username: optIn,
+          custom_claims_config: JSON.stringify({ preferred_username: 'spoofed' }),
+        },
+        [activeUserRow({ username })],
+        scope,
+      )
+      expect(res.status).toBe(200)
+      const payload = await verifyIdPayload(data.ctx, body['id_token']!)
+      expect(payload).not.toHaveProperty('preferred_username')
+      expect(payload).toMatchObject({ sub: USER_ID, iss: data.ctx.issuer, aud: CLIENT_ID })
+    },
+  )
+
+  it.each([
+    ['absent', []],
+    ['suspended', [activeUserRow({ status: 'suspended' })]],
+    ['deleted', [activeUserRow({ deleted_at: 1 })]],
+    ['another tenant', [activeUserRow({ tenant_id: 't_2' })]],
+  ] as const)('does not issue tokens when the account is %s', async (_, users) => {
+    const { res, body } = await exchange(
+      await buildTestTenant(),
+      { id_token_include_preferred_username: 1 },
+      [...users],
+    )
+    expect(res.status).toBe(400)
+    expect(body['error']).toBe('invalid_grant')
+    expect(body).not.toHaveProperty('access_token')
+    expect(body).not.toHaveProperty('id_token')
+  })
+
+  it.each([
+    ['RS256', undefined],
+    ['PS256', undefined],
+    ['none', undefined],
+    ['RS256', 'id_token_next'],
+    ['RS256', 'retiring'],
+  ] as const)(
+    'fails closed before consuming a code or refresh family for %s / %s',
+    async (alg, status) => {
+      const data = await buildTestTenant(status)
+      const config = { id_token_signed_alg: alg }
+      const code = await exchange(data, config, [activeUserRow()])
+      expect(code.res.status).toBe(500)
+      expect(code.body['error']).toBe('server_error')
+      expect(code.capture.updates).toEqual([])
+      const token = generateRefreshToken()
+      const { app, env, capture } = await setup(
+        {
+          applications: [await appRow(config)],
+          users: [activeUserRow()],
+          refresh_tokens: [refreshRow(await hashRefreshToken(token))],
+        },
+        data.ctx,
+        data.kekB64,
+      )
+      const refresh = await postForm(app, env, {
+        ...client,
+        grant_type: 'refresh_token',
+        refresh_token: token,
+      })
+      expect(refresh.status).toBe(500)
+      expect(await refresh.json()).toMatchObject({ error: 'server_error' })
+      expect(capture.updates).toEqual([])
+      expect(capture.inserts).toEqual([])
+    },
+  )
+})
+
 describe('/token authorization_code', () => {
   it('happy path:签发 access_token + id_token(含 nonce/at_hash),消费 code', async () => {
     const { ctx, kekB64 } = await buildTestTenant()

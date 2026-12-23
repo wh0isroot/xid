@@ -13,6 +13,9 @@ export {
   buildIdTokenClaims,
   buildAccessTokenClaims,
   signClaims,
+  idTokenSigningKey,
+  isIdTokenKeyMaterial,
+  signIdTokenClaims,
   signAccessTokenClaims,
   leftHalfHash,
   DEFAULT_ACCESS_TTL_SEC,
@@ -65,7 +68,7 @@ export {
 } from './dpop'
 
 export type { DiscoveryMetadata, ProtectedResourceMetadata } from './discovery'
-export { buildDiscoveryMetadata, buildProtectedResourceMetadata } from './discovery'
+export { buildDiscoveryMetadata, buildProtectedResourceMetadata, signingAlgsOf } from './discovery'
 
 export type { StandardOidcScope } from './scopes'
 export { STANDARD_OIDC_SCOPES, parseScopeSet, hasScope } from './scopes'

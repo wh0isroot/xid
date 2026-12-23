@@ -19,6 +19,7 @@ import {
   issueAccessToken,
   issueIdToken,
   persistRefresh,
+  prepareIdTokenSigner,
   prepareRefreshIfAllowed,
   tokenResponseBody,
 } from './token-issue'
@@ -406,9 +407,15 @@ export async function grantCiba(
       scope: record.scope,
       audience: tc.clientId,
     })
-    const idToken = record.scope.split(' ').includes('openid')
+    const signer = await prepareIdTokenSigner(tc, record.scope)
+    if (!signer.ok) {
+      await mutateCibaReservation({ ...mutation, action: 'abort' })
+      return signer
+    }
+    const idToken = signer.value
       ? await issueIdToken(tc, {
-          userId: record.userId,
+          subject: activeUser.value,
+          signer: signer.value,
           scope: record.scope,
           nonce: null,
           authTime: tc.now,

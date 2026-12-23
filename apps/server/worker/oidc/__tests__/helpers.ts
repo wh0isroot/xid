@@ -20,7 +20,9 @@ function toBase64(bytes: Uint8Array): string {
 }
 
 // 构建带真实 active ES256 密钥 + 已知 KEK 的 TenantContext(loadActiveSigner 可解密签名)。
-export async function buildTestTenant(): Promise<TestTenant> {
+export async function buildTestTenant(
+  rsaStatus?: 'id_token_active' | 'id_token_next' | 'retiring',
+): Promise<TestTenant> {
   const kekRaw = crypto.getRandomValues(new Uint8Array(32))
   const { material } = await generateTenantSigningKey({
     kid: 'kid-test',
@@ -29,11 +31,22 @@ export async function buildTestTenant(): Promise<TestTenant> {
     alg: 'ES256',
     status: 'active',
   })
+  const keys = [material]
+  if (rsaStatus) {
+    const rsa = await generateTenantSigningKey({
+      kid: 'kid-test-rsa',
+      kekRaw,
+      kekVersion: 1,
+      alg: 'RS256',
+      status: rsaStatus,
+    })
+    keys.push(rsa.material)
+  }
   const ctx: TenantContext = {
     tenantId: 't_1',
     issuer: 'https://acme.xid.dev',
     rpId: 'acme.xid.dev',
-    signingKeys: { activeKid: 'kid-test', defaultAlg: 'ES256', keys: [material] },
+    signingKeys: { activeKid: 'kid-test', defaultAlg: 'ES256', keys },
     policy: {},
   }
   return { ctx, kekB64: toBase64(kekRaw) }

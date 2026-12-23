@@ -987,8 +987,8 @@ msgid "{shownCount} of {allCount} users"
 msgstr "{allCount} 人中 {shownCount} 人のユーザー"
 
 #: apps/console/src/routes/platform/PlatformSettings.tsx
-msgid "{signingAlg} keys that sign every token on {domain}. A new key is published automatically every 90 days; making it the active key is up to you, after apps have refreshed their key cache (1 hour)."
-msgstr "{domain} のすべてのトークンに署名する {signingAlg} キーです。新しいキーは 90 日ごとに自動で公開されます。アプリがキーキャッシュを更新した後（1 時間）、アクティブにするかどうかはあなたが決めます。"
+msgid "{signingAlg} is the default on {domain}. Apps can use RS256 for ID tokens. After 90 days, a replacement is published for each active key. You decide when to activate it."
+msgstr "{domain} の既定の署名アルゴリズムは {signingAlg} です。アプリは ID トークンに RS256 を使用できます。各キーの有効化から 90 日後に後継のキーが公開されます。有効化のタイミングは管理者が決められます。"
 
 #: apps/console/src/routes/platform/PlatformAnnouncements.tsx
 msgid "{start} to {end}"
@@ -2233,6 +2233,10 @@ msgstr "すぐに影響"
 #: apps/console/src/routes/users/UserFilterBar.tsx
 msgid "after {0}"
 msgstr "{0} 以降"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "After activation, apps can use {alg} for ID tokens. Existing apps keep their current settings."
+msgstr "有効化すると、アプリは ID トークンに {alg} を使用できます。既存のアプリの設定は変わりません。"
 
 #: apps/console/src/routes/applications/app-protocol-sections.tsx
 msgid "After sign-out, return to"
@@ -7461,9 +7465,22 @@ msgstr "これらのコードを安全な場所に保存しました"
 msgid "I saved this key somewhere safe"
 msgstr "このキーを安全な場所に保存しました"
 
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "ID token settings saved"
+msgstr "ID トークンの設定を保存しました"
+
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "ID token signature or claims validation failed"
 msgstr "ID token の署名または claims の検証に失敗しました"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+#: apps/console/src/routes/applications/ApplicationDetail.tsx
+msgid "ID tokens"
+msgstr "ID トークン"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "ID tokens only"
+msgstr "ID トークン専用"
 
 #: apps/console/src/routes/platform/StatusIncidentDetail.tsx
 #: apps/site/src/lib/site-shell-messages.ts
@@ -7708,6 +7725,10 @@ msgstr "インシデント「{title}」はまだオープンです"
 msgid "Incident history"
 msgstr "インシデント履歴"
 
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Include preferred_username"
+msgstr "preferred_username を含める"
+
 #: apps/console/src/routes/users/CreateUserDialog.tsx
 msgid "Include the country code, for example +1 415 555 0100."
 msgstr "国番号を含めてください。例: +81 3 1234 5678。"
@@ -7719,6 +7740,10 @@ msgstr "ログアウトトークンにセッション ID（sid）を含める"
 #: apps/site/src/lib/pricing-surface.ts
 msgid "Included"
 msgstr "含まれる"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Includes the account username only when the user grants the profile scope. The subject (sub) stays the same."
+msgstr "ユーザーが profile スコープを許可した場合にのみ、アカウントのユーザー名を含めます。サブジェクト (sub) は変わりません。"
 
 #: apps/console/src/routes/platform/PlatformAnnouncements.tsx
 msgid "Information"
@@ -9442,6 +9467,10 @@ msgstr "なし"
 msgid "Never signed in"
 msgstr "サインイン履歴なし"
 
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "New {alg} tokens use {kid}. The previous key {previousKid} stays in JWKS until its tokens expire."
+msgstr "新しい {alg} トークンには {kid} を使用します。以前のキー {previousKid} は、署名済みのトークンがすべて期限切れになるまで JWKS に残ります。"
+
 #: apps/console/src/routes/org/OrgAuthPolicy.tsx
 msgid "New accounts allowed"
 msgstr "新規アカウントを許可"
@@ -9494,14 +9523,6 @@ msgstr "{org} は初めてですか？"
 #: apps/console/src/routes/org/BrandPreview.tsx
 msgid "New to {orgName}?"
 msgstr "{orgName} は初めてですか？"
-
-#: apps/console/src/routes/platform/SigningKeysSection.tsx
-msgid "New tokens are signed with {kid} right away."
-msgstr "新しいトークンはすぐに {kid} で署名されます。"
-
-#: apps/console/src/routes/platform/SigningKeysSection.tsx
-msgid "New tokens are signed with {kid} right away. {previousKid} keeps verifying the tokens it already signed until they expire, then leaves JWKS."
-msgstr "新しいトークンはすぐに {kid} で署名されます。{previousKid} は署名済みのトークンを期限まで検証し続け、その後 JWKS から外れます。"
 
 #: apps/console/src/routes/org/WebhookDetail.tsx
 msgid "Newest first, {pageSize} per page."
@@ -10585,6 +10606,10 @@ msgstr "選んだイベントだけがこのエンドポイントに送信され
 #: apps/console/src/components/PlatformOrganizationPicker.tsx
 msgid "Only the first matches are listed. Refine the search to narrow them."
 msgstr "一致した先頭の項目だけを表示しています。検索条件を絞り込んでください。"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Only the public key appears in JWKS. After one hour you can activate it for apps using RS256. The default key stays active."
+msgstr "JWKS には公開キーのみが表示されます。1 時間後に RS256 を使用するアプリ向けにこのキーを有効にできます。既定のキーは引き続き有効です。"
 
 #: apps/server/src/routes/consent/index.tsx
 msgid "Only you decide what {app} can see."
@@ -12096,6 +12121,18 @@ msgstr "組織の公開ビュー"
 msgid "Publish"
 msgstr "公開"
 
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Publish a new RS256 key?"
+msgstr "新しい RS256 キーを公開しますか？"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Publish key"
+msgstr "キーを公開"
+
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "Publish new RS256 key…"
+msgstr "新しい RS256 キーを公開…"
+
 #: apps/console/src/routes/org/OrgBranding.tsx
 msgid "Published {published} by {name}. Nothing unpublished."
 msgstr "{published} に {name} が公開。未公開の変更はありません。"
@@ -13414,6 +13451,10 @@ msgstr "振り分け"
 msgid "RP-initiated logout with registered post logout redirects."
 msgstr "登録済みのログアウト後リダイレクトを使う RP 開始ログアウト。"
 
+#: apps/console/src/routes/platform/SigningKeysSection.tsx
+msgid "RS256 public key published"
+msgstr "RS256 公開キーを公開しました"
+
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Ruby"
 msgstr "Ruby"
@@ -13603,6 +13644,10 @@ msgstr "イベントを保存"
 #: apps/console/src/routes/applications/app-protocol-sections.tsx
 msgid "Save grants and tokens"
 msgstr "グラントとトークンを保存"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Save ID token settings"
+msgstr "ID トークンの設定を保存"
 
 #: apps/server/src/routes/account/PasskeyDialogs.tsx
 msgid "Save name"
@@ -14964,6 +15009,10 @@ msgstr "署名付き webhook、ハッシュチェーンの監査ログ"
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "signIn(options?) runs the full redirect flow; handleRedirect(url) processes a deep-link callback; signInState reports idle, pending, complete, cancelled, or error"
 msgstr "signIn(options?) はリダイレクトフロー全体を実行します。handleRedirect(url) はディープリンクコールバックを処理し、signInState は idle、pending、complete、cancelled、error を返します"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "Signing algorithm"
+msgstr "署名アルゴリズム"
 
 #: apps/console/src/routes/org/OrgOutboundSso.tsx
 #: apps/console/src/routes/org/SsoConnectionPanels.tsx
@@ -16467,6 +16516,10 @@ msgstr "アカウントにある方法のうち、{org} が受け付けるもの
 msgid "These are the methods on your account."
 msgstr "アカウントにある方法です。"
 
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "These settings apply only to this app. Access tokens still use the default key."
+msgstr "この設定はこのアプリにのみ適用されます。アクセストークンには引き続き既定のキーを使用します。"
+
 #: apps/server/src/routes/account/DeleteAccountPage.tsx
 msgid "These stop working: {list}."
 msgstr "次のものが使えなくなります: {list}。"
@@ -16519,6 +16572,10 @@ msgstr "このアドレスは {count} 個の組織で使われています。{ap
 #: apps/server/src/routes/sign-in/RoutingSteps.tsx
 msgid "This address is used in {count} organizations. Choose where to sign in."
 msgstr "このアドレスは {count} 個の組織で使われています。サインイン先を選んでください。"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "This app does not allow the profile scope."
+msgstr "このアプリでは profile スコープが許可されていません。"
 
 #: apps/server/src/routes/consent/index.tsx
 msgid "This authorization request is missing or has expired. Start again from the app."
@@ -16873,6 +16930,10 @@ msgstr "終了シーケンス"
 #: apps/server/src/routes/sign-in/method-copy.tsx
 msgid "To the number ending in {last}"
 msgstr "末尾が {last} の電話番号宛て"
+
+#: apps/console/src/routes/applications/app-protocol-sections.tsx
+msgid "To use RS256, an instance manager must first activate an RS256 key."
+msgstr "RS256 を使用するには、まずインスタンスマネージャーが RS256 キーを有効にする必要があります。"
 
 #: apps/console/src/routes/platform/PlatformOverviewMetrics.tsx
 msgid "Today against yesterday"

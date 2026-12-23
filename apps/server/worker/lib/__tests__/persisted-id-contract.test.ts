@@ -18,7 +18,6 @@ const ALLOWED_NON_ENTITY_UUIDS: Record<string, AllowedUuidUse> = {
   'auth/magic-link.ts': { count: 1, reason: 'verification token row id' },
   'auth/otp.ts': { count: 1, reason: 'verification token row id' },
   'auth/social-linking.ts': { count: 1, reason: 'user email row id' },
-  'crons/daily.ts': { count: 1, reason: 'signing kid' },
   'crons/scim-targets.ts': { count: 1, reason: 'SCIM sync run id' },
   'durable-objects/audit-seq-do.ts': { count: 1, reason: 'audit event id' },
   'durable-objects/ciba-store.ts': {
@@ -26,6 +25,7 @@ const ALLOWED_NON_ENTITY_UUIDS: Record<string, AllowedUuidUse> = {
     reason: 'CIBA issuance reservation fencing token',
   },
   'lib/auth-analytics.ts': { count: 1, reason: 'metering outbox id' },
+  'lib/instance-signing-key.ts': { count: 1, reason: 'signing kid' },
   'me-auth/email-verification.ts': { count: 1, reason: 'user email row id' },
   'me-auth/email-verify-token.ts': { count: 1, reason: 'verification token row id' },
   'me-auth/invitation-claim-finalize.ts': {
@@ -105,7 +105,7 @@ const REQUIRED_ENTITY_SOURCE_USAGE: Record<string, Record<string, number>> = {
   'auth/social.ts': { session: 1 },
   'auth/social-linking.ts': { userIdentity: 1, membership: 1, user: 1 },
   'lib/user-identity.ts': { userIdentity: 1 },
-  'crons/daily.ts': { signingKey: 1 },
+  'lib/instance-signing-key.ts': { signingKey: 1 },
   'me-auth/consent.ts': { userConsent: 1 },
   'me-auth/guest.ts': { session: 1, user: 1 },
   'me-auth/invitation-claim-finalize.ts': { membership: 1 },

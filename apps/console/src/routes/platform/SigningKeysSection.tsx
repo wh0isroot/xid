@@ -14,7 +14,7 @@ import { Alert, Badge, Button, Skeleton, useToast } from '@xid-kit/web-ui/ui'
 import type { BadgeTone } from '@xid-kit/web-ui/ui'
 import { formatDate, formatDateTime } from '../../lib/date-format'
 import { stepUpUrl } from '../users/DeleteUserDialog'
-import { useActivateSigningKey } from './settings-queries'
+import { useActivateSigningKey, usePublishSigningKey } from './settings-queries'
 import type { PlatformSigningKey, SigningKeyStatus } from './settings-queries'
 
 const styles = stylex.create({
@@ -58,6 +58,12 @@ const styles = stylex.create({
     lineHeight: leading.sm,
     overflowWrap: 'anywhere',
   },
+  wrapKey: { overflowWrap: 'anywhere' },
+  keyDetails: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    columnGap: '0.5rem',
+  },
   kidRetiring: {
     color: tokens['--xid-muted-foreground'],
   },
@@ -74,19 +80,8 @@ const styles = stylex.create({
     alignItems: 'flex-end',
     gap: '0.25rem',
   },
-  stepUp: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: '0.75rem',
-    padding: '0.75rem',
-    borderRadius: tokens['--xid-radius'],
-    boxShadow: `inset 0 0 0 1px ${tokens['--xid-border']}`,
-  },
   stepUpText: {
     margin: 0,
-    flex: '1 1 14rem',
     fontSize: text.sm,
     color: tokens['--xid-muted-foreground'],
   },
@@ -108,13 +103,17 @@ function useStatusLabel(): (status: SigningKeyStatus) => string {
 }
 
 // next key 的可激活时间到达时重新渲染,按钮随之解锁。
-function useNow(until: number | null): number {
+function useNow(keys: readonly PlatformSigningKey[] | undefined): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    if (until === null || until <= now) return
-    const timer = globalThis.setTimeout(() => setNow(Date.now()), until - now + 500)
+    const upcoming = keys?.flatMap(({ activatableAt }) =>
+      activatableAt !== null && activatableAt > now ? [activatableAt] : [],
+    )
+    if (!upcoming?.length) return
+    const delay = Math.max(0, Math.min(...upcoming) - Date.now())
+    const timer = globalThis.setTimeout(() => setNow(Date.now()), delay + 500)
     return () => globalThis.clearTimeout(timer)
-  }, [until, now])
+  }, [keys, now])
   return now
 }
 
@@ -136,13 +135,71 @@ function KeyDetail({ signingKey }: { signingKey: PlatformSigningKey }): ReactNod
   )
 }
 
-function returnPathWithConfirm(kid: string): string {
+function returnPathWithConfirm(kid: string | null, publish: boolean): string {
   const { pathname, search } = globalThis.location
   const params = new URLSearchParams(search)
   params.set('section', 'signing-keys')
-  params.set('confirm', 'activate')
-  params.set('kid', kid)
+  params.set('confirm', publish ? 'publish' : 'activate')
+  if (kid) params.set('kid', kid)
+  else params.delete('kid')
   return `${pathname}?${params.toString()}`
+}
+
+function requestStepUp(kid: string | null, publish: boolean): void {
+  globalThis.location.assign(stepUpUrl(returnPathWithConfirm(kid, publish)))
+}
+
+function StepUpPrompt(): ReactNode {
+  return (
+    <p {...stylex.props(styles.stepUpText)}>
+      <Trans>
+        Changing the signing key needs a fresh check that it is you. It stays valid for 5 minutes.
+      </Trans>
+    </p>
+  )
+}
+
+function PublishDialog({
+  replaceKid,
+  onClose,
+}: {
+  replaceKid: string | null
+  onClose: () => void
+}): ReactNode {
+  const { t } = useLingui()
+  const { notify } = useToast()
+  const errorMessage = useManagementErrorMessage()
+  const publish = usePublishSigningKey()
+  const needsStepUp = publish.error?.code === 'step_up_required'
+
+  return (
+    <ConfirmDialog
+      title={<Trans>Publish a new RS256 key?</Trans>}
+      description={
+        <Trans>
+          Only the public key appears in JWKS. After one hour you can activate it for apps using
+          RS256. The default key stays active.
+        </Trans>
+      }
+      confirmLabel={needsStepUp ? <Trans>Confirm it is you</Trans> : <Trans>Publish key</Trans>}
+      confirmVariant="primary"
+      isLoading={publish.isPending}
+      error={publish.error && !needsStepUp ? errorMessage(publish.error) : undefined}
+      onConfirm={() =>
+        needsStepUp
+          ? requestStepUp(replaceKid, true)
+          : publish.mutate(replaceKid ? { replaceKid } : {}, {
+              onSuccess: () => {
+                notify({ title: t`RS256 public key published` })
+                onClose()
+              },
+            })
+      }
+      onCancel={onClose}
+    >
+      {needsStepUp ? <StepUpPrompt /> : null}
+    </ConfirmDialog>
+  )
 }
 
 function ActivateDialog({
@@ -160,54 +217,57 @@ function ActivateDialog({
   const activate = useActivateSigningKey()
   const kid = signingKey.kid
   const previousKid = previous?.kid ?? null
+  const alg = signingKey.alg
   const needsStepUp = activate.error?.code === 'step_up_required'
 
   return (
     <ConfirmDialog
-      title={<Trans>Make {kid} the active key?</Trans>}
+      title={
+        <span {...stylex.props(styles.wrapKey)}>
+          <Trans>Make {kid} the active key?</Trans>
+        </span>
+      }
       description={
         previousKid ? (
-          <Trans>
-            New tokens are signed with {kid} right away. {previousKid} keeps verifying the tokens it
-            already signed until they expire, then leaves JWKS.
-          </Trans>
+          <span {...stylex.props(styles.wrapKey)}>
+            <Trans>
+              New {alg} tokens use {kid}. The previous key {previousKid} stays in JWKS until its
+              tokens expire.
+            </Trans>
+          </span>
         ) : (
-          <Trans>New tokens are signed with {kid} right away.</Trans>
+          <Trans>
+            After activation, apps can use {alg} for ID tokens. Existing apps keep their current
+            settings.
+          </Trans>
         )
       }
-      confirmLabel={<Trans>Make active</Trans>}
+      confirmLabel={needsStepUp ? <Trans>Confirm it is you</Trans> : <Trans>Make active</Trans>}
       confirmVariant="primary"
       isLoading={activate.isPending}
       error={activate.error && !needsStepUp ? errorMessage(activate.error) : undefined}
       onConfirm={() =>
-        activate.mutate(
-          { kid },
-          {
-            onSuccess: () => {
-              notify({ title: t`${kid} is now the active key` })
-              onClose()
-            },
-          },
-        )
+        needsStepUp
+          ? requestStepUp(kid, false)
+          : activate.mutate(
+              { kid },
+              {
+                onSuccess: () => {
+                  notify({
+                    title: (
+                      <span
+                        {...stylex.props(styles.wrapKey)}
+                      >{t`${kid} is now the active key`}</span>
+                    ),
+                  })
+                  onClose()
+                },
+              },
+            )
       }
       onCancel={onClose}
     >
-      {needsStepUp ? (
-        <div {...stylex.props(styles.stepUp)}>
-          <p {...stylex.props(styles.stepUpText)}>
-            <Trans>
-              Changing the signing key needs a fresh check that it is you. It stays valid for 5
-              minutes.
-            </Trans>
-          </p>
-          <Button
-            variant="secondary"
-            onClick={() => globalThis.location.assign(stepUpUrl(returnPathWithConfirm(kid)))}
-          >
-            <Trans>Confirm it is you</Trans>
-          </Button>
-        </div>
-      ) : null}
+      {needsStepUp ? <StepUpPrompt /> : null}
     </ConfirmDialog>
   )
 }
@@ -226,20 +286,46 @@ export function SigningKeysSection({
   const [params] = useSearchParams()
   const location = useLocation()
   const navigate = useNavigate()
-  const next = keys?.find((key) => key.status === 'next') ?? null
-  const previous = keys?.find((key) => key.status === 'active') ?? null
-  const now = useNow(next?.activatableAt ?? null)
+  const now = useNow(keys)
   const requestedKid = params.get('confirm') === 'activate' ? params.get('kid') : null
+  const requestedPublish = params.get('confirm') === 'publish'
+  const requestedReplacement = requestedPublish ? params.get('kid') : null
   const [dialogKid, setDialogKid] = useState<string | null>(requestedKid)
-  const dialogKey = keys?.find((key) => key.kid === dialogKid && key.status === 'next') ?? null
+  const [publishing, setPublishing] = useState<string | null | undefined>(
+    requestedPublish ? requestedReplacement : undefined,
+  )
+  const dialogKey =
+    keys?.find(
+      (key) =>
+        key.kid === dialogKid &&
+        key.status === 'next' &&
+        key.activatableAt !== null &&
+        key.activatableAt <= now,
+    ) ?? null
+  const previous =
+    keys?.find(
+      (key) =>
+        key.status === 'active' &&
+        key.alg === dialogKey?.alg &&
+        key.idTokenOnly === dialogKey.idTokenOnly,
+    ) ?? null
+  const rsa = keys?.find((key) => key.alg === 'RS256' && key.status === 'active')
+  const canPublish =
+    keys?.some(
+      (key) => key.alg === 'ES256' && key.status === 'active' && key.idTokenOnly === false,
+    ) &&
+    !keys.some((key) => key.alg === 'RS256' && key.status === 'next') &&
+    (!rsa || rsa.idTokenOnly)
 
   useEffect(() => {
     if (requestedKid) setDialogKid(requestedKid)
-  }, [requestedKid])
+    if (requestedPublish) setPublishing(requestedReplacement)
+  }, [requestedKid, requestedPublish, requestedReplacement])
 
   function closeDialog(): void {
     setDialogKid(null)
-    if (!requestedKid) return
+    setPublishing(undefined)
+    if (!requestedKid && !requestedPublish) return
     const nextParams = new URLSearchParams(params)
     nextParams.delete('confirm')
     nextParams.delete('kid')
@@ -285,18 +371,24 @@ export function SigningKeysSection({
                     {statusLabel(signingKey.status)}
                   </Badge>
                 </div>
-                <p {...stylex.props(styles.detail)}>
-                  <KeyDetail signingKey={signingKey} />
+                <p {...stylex.props(styles.detail, styles.keyDetails)}>
+                  <span>{signingKey.alg}</span>
+                  {signingKey.idTokenOnly ? (
+                    <span>
+                      <Trans>ID tokens only</Trans>
+                    </span>
+                  ) : null}
+                  <span>
+                    <KeyDetail signingKey={signingKey} />
+                  </span>
                 </p>
               </div>
               {signingKey.status === 'next' ? (
                 <div {...stylex.props(styles.action)}>
                   <Button
                     variant="secondary"
-                    aria-disabled={isWaiting || undefined}
-                    onClick={() => {
-                      if (!isWaiting) setDialogKid(signingKey.kid)
-                    }}
+                    disabled={readyAt === null || isWaiting}
+                    onClick={() => setDialogKid(signingKey.kid)}
                   >
                     <Trans>Make active…</Trans>
                   </Button>
@@ -311,6 +403,16 @@ export function SigningKeysSection({
           )
         })}
       </ul>
+      {canPublish ? (
+        <div>
+          <Button variant="secondary" onClick={() => setPublishing(rsa?.kid ?? null)}>
+            <Trans>Publish new RS256 key…</Trans>
+          </Button>
+        </div>
+      ) : null}
+      {canPublish && publishing === (rsa?.kid ?? null) ? (
+        <PublishDialog replaceKid={publishing} onClose={closeDialog} />
+      ) : null}
       {dialogKey ? (
         <ActivateDialog signingKey={dialogKey} previous={previous} onClose={closeDialog} />
       ) : null}

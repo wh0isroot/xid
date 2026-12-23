@@ -5,7 +5,7 @@ import {
   signAccessTokenClaims,
   signClaims,
 } from '@xid-kit/protocol'
-import { loadSigningKey } from '@xid-kit/crypto'
+import { importJwkForVerify, loadSigningKey, verifyJwt } from '@xid-kit/crypto'
 import { decodeKek, loadActiveSigner } from '../shared'
 import { grantDeviceCode, grantTokenExchange } from '../token-exchange'
 import type { TokenContext } from '../token-issue'
@@ -42,6 +42,7 @@ async function makeGrantContext(
     signer,
     client: {
       clientType: 'confidential',
+      idTokenSignedAlg: 'ES256',
       allowedScopes: ['openid', 'profile', 'offline_access'],
       allowedGrantTypes: [
         'authorization_code',
@@ -279,6 +280,82 @@ describe('grantDeviceCode', () => {
 })
 
 describe('grantTokenExchange', () => {
+  it('rejects a foreign tenant subject or actor even under the same issuer key', async () => {
+    const tenant = await buildTestTenant()
+    const local = await mintSubjectAccessToken(tenant.ctx, tenant.kekB64)
+    const foreign = await mintSubjectAccessToken({ ...tenant.ctx, tenantId: 't_2' }, tenant.kekB64)
+    for (const [subject, actor] of [
+      [foreign, local],
+      [local, foreign],
+    ] as const) {
+      const tc = await makeGrantContext(
+        {
+          form: {
+            subject_token: subject,
+            subject_token_type: SUBJECT_ACCESS,
+            actor_token: actor,
+            actor_token_type: SUBJECT_ACCESS,
+            requested_token_type: SUBJECT_ID,
+          },
+        },
+        tenant,
+      )
+      tc.client.idTokenIncludePreferredUsername = true
+      const result = await grantTokenExchange(tc)
+      expect(result).toMatchObject({ ok: false, error: { code: 'invalid_grant' } })
+    }
+  })
+
+  it('uses the configured RSA signer and the narrowed scope on an ID token exchange', async () => {
+    const tenant = await buildTestTenant('id_token_active')
+    const key = tenant.ctx.signingKeys.keys[1]!
+    const username = `fixture-${crypto.randomUUID()}`
+    const subject = await mintSubjectAccessToken(tenant.ctx, tenant.kekB64)
+    const publicKey = await importJwkForVerify({
+      ...key.publicKeyJwk,
+      kid: key.kid,
+      alg: key.alg,
+      use: 'sig',
+    })
+    for (const scope of ['openid profile', 'openid']) {
+      const tc = await makeGrantContext(
+        {
+          form: {
+            scope,
+            subject_token: subject,
+            subject_token_type: SUBJECT_ACCESS,
+            requested_token_type: SUBJECT_ID,
+          },
+        },
+        tenant,
+      )
+      tc.c.env.DB = makeFakeD1({ users: [{ ...activeUserRow(), username }] })
+      tc.client.idTokenSignedAlg = 'RS256'
+      tc.client.idTokenIncludePreferredUsername = true
+      const result = await grantTokenExchange(tc)
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      const verified = await verifyJwt(
+        String(result.value['access_token']),
+        {
+          keys: [{ kid: key.kid, alg: key.alg, publicKey }],
+        },
+        { expectedIssuer: tenant.ctx.issuer, expectedAudience: CLIENT_ID },
+      )
+      expect(verified).toMatchObject({
+        ok: true,
+        value: {
+          header: { alg: 'RS256', kid: key.kid },
+          payload: { sub: USER_ID },
+        },
+      })
+      if (verified.ok)
+        expect(verified.value.payload['preferred_username']).toBe(
+          scope === 'openid profile' ? username : undefined,
+        )
+    }
+  })
+
   it('rejects public clients', async () => {
     const tc = await makeGrantContext({
       client: { clientType: 'public', firstParty: true } as TokenContext['client'],

@@ -4,8 +4,18 @@ import { Trans, useLingui } from '@lingui/react/macro'
 import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import * as stylex from '@stylexjs/stylex'
+import { ID_TOKEN_SIGNING_ALGS } from '@xid-kit/types'
 import { errorTargetsField, useManagementErrorMessage } from '@xid-kit/web-ui/api-error-message'
-import { Alert, Button, CheckboxField, Field, Icon, Input, Textarea } from '@xid-kit/web-ui/ui'
+import {
+  Alert,
+  Button,
+  CheckboxField,
+  Field,
+  Icon,
+  Input,
+  Select,
+  Textarea,
+} from '@xid-kit/web-ui/ui'
 import type { AppRecord } from './app-api'
 import { SectionShell, useSave } from './app-sections'
 import { sections as styles } from './section-styles'
@@ -195,6 +205,91 @@ export function GrantsSection({ app }: { app: AppRecord }): ReactNode {
         <div>
           <Button type="submit" isLoading={update.isPending}>
             <Trans>Save grants and tokens</Trans>
+          </Button>
+        </div>
+      </form>
+    </SectionShell>
+  )
+}
+
+export function IdTokenSection({ app }: { app: AppRecord }): ReactNode {
+  const { t } = useLingui()
+  const errorMessage = useManagementErrorMessage()
+  const { update, save } = useSave(app, t`ID token settings saved`)
+  const [algorithm, setAlgorithm] = useState(app.id_token_signed_alg)
+  const [includeUsername, setIncludeUsername] = useState(
+    app.id_token_include_preferred_username === true,
+  )
+  const supported = app.id_token_signing_alg_values_supported ?? []
+  const profileAllowed = app.allowed_scopes.includes('profile')
+  const canSave =
+    algorithm !== undefined &&
+    supported.includes(algorithm) &&
+    (!includeUsername || profileAllowed) &&
+    (algorithm !== app.id_token_signed_alg ||
+      includeUsername !== app.id_token_include_preferred_username)
+
+  function submit(event: FormEvent): void {
+    event.preventDefault()
+    if (!canSave || !algorithm) return
+    save({ id_token_signed_alg: algorithm, id_token_include_preferred_username: includeUsername })
+  }
+
+  return (
+    <SectionShell
+      id="id-tokens"
+      title={<Trans>ID tokens</Trans>}
+      lead={
+        <Trans>
+          These settings apply only to this app. Access tokens still use the default key.
+        </Trans>
+      }
+    >
+      <form onSubmit={submit} {...stylex.props(styles.form)}>
+        <Field
+          label={<Trans>Signing algorithm</Trans>}
+          hint={
+            !supported.includes('RS256') ? (
+              <Trans>To use RS256, an instance manager must first activate an RS256 key.</Trans>
+            ) : undefined
+          }
+        >
+          <Select
+            value={algorithm}
+            onChange={(event) => {
+              const selected = ID_TOKEN_SIGNING_ALGS.find(
+                (alg) => alg === event.currentTarget.value,
+              )
+              if (selected && supported.includes(selected)) setAlgorithm(selected)
+            }}
+          >
+            {ID_TOKEN_SIGNING_ALGS.map((alg) => (
+              <option key={alg} value={alg} disabled={!supported.includes(alg)}>
+                {alg}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <CheckboxField
+          checked={includeUsername}
+          onCheckedChange={setIncludeUsername}
+          disabled={!profileAllowed && !includeUsername}
+          label={<Trans>Include preferred_username</Trans>}
+          description={
+            profileAllowed ? (
+              <Trans>
+                Includes the account username only when the user grants the profile scope. The
+                subject (sub) stays the same.
+              </Trans>
+            ) : (
+              <Trans>This app does not allow the profile scope.</Trans>
+            )
+          }
+        />
+        {update.error ? <Alert tone="error">{errorMessage(update.error)}</Alert> : null}
+        <div>
+          <Button type="submit" disabled={!canSave} isLoading={update.isPending}>
+            <Trans>Save ID token settings</Trans>
           </Button>
         </div>
       </form>

@@ -2,6 +2,7 @@
 // 显示与登出字段)与 UserGrants(按用户跨项目查询)的 Console 能力。真实 sqlite + 迁移链,含跨租户用例。
 
 import { describe, expect, it, vi } from 'vitest'
+import { generateTenantSigningKey } from '@xid-kit/crypto'
 import { schema } from '@xid-kit/db'
 import { eq } from 'drizzle-orm'
 import { encryptScimTargetToken } from '../../scim/target-credentials'
@@ -12,6 +13,7 @@ import { registerMembershipsRoutes } from '../memberships'
 import { registerOrgMembersRoutes } from '../org-members'
 import { registerUserGrants } from '../user-grants'
 import {
+  TENANT_A,
   TENANT_B,
   buildApp,
   envOf,
@@ -294,6 +296,104 @@ async function seedProjects() {
   const token = await seedApiKey(d1, { id: 'ak_apps', scopes: ['*'] })
   return { d1, token }
 }
+
+describe('application ID token settings', () => {
+  it('round-trips an explicit policy without changing grants, client credentials or ownership', async () => {
+    const d1 = await seedOrgWithPeople()
+    const env = envOf(d1)
+    const kekRaw = crypto.getRandomValues(new Uint8Array(32))
+    const es = await generateTenantSigningKey({
+      kid: 'k1',
+      kekRaw,
+      kekVersion: 1,
+      status: 'active',
+    })
+    const rsa = await generateTenantSigningKey({
+      kid: 'k2',
+      alg: 'RS256',
+      kekRaw,
+      kekVersion: 1,
+      status: 'id_token_active',
+    })
+    const tenant = {
+      ...TENANT_A,
+      signingKeys: { ...TENANT_A.signingKeys, keys: [es.material, rsa.material] },
+    }
+    const app = buildApp(registerApplications, { session: sessionFor('user_owner'), tenant })
+    const base = `${BASE}/applications`
+    const policy = { id_token_signed_alg: 'RS256', id_token_include_preferred_username: true }
+    const defaults = { id_token_signed_alg: 'ES256', id_token_include_preferred_username: false }
+    const request = (method: string, body: unknown) => ({
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const input = {
+      name: 'Profile test',
+      redirect_uris: ['https://rp.example/cb'],
+      allowed_grant_types: ['authorization_code', 'refresh_token'],
+      allowed_scopes: ['openid', 'profile', 'offline_access'],
+    }
+    const create = await app.request(base, request('POST', input), env)
+    expect(create.status).toBe(201)
+    const created = await json<{ id: string }>(create)
+    expect(created).toMatchObject(defaults)
+    const url = `${base}/${created.id}`
+    const patch = (body: unknown) => app.request(url, request('PATCH', body), env)
+    const fetchSettings = async () => json(await app.request(url, {}, env))
+    expect(await fetchSettings()).toMatchObject({
+      ...defaults,
+      id_token_signing_alg_values_supported: ['ES256', 'RS256'],
+    })
+    for (const invalid of [
+      { id_token_signed_alg: 'PS256' },
+      { id_token_signed_alg: 'none' },
+      { id_token_signed_alg: null },
+      { id_token_include_preferred_username: 'true' },
+      { id_token_include_preferred_username: 1 },
+      { id_token_claims: { sub: 'other' } },
+      { custom_claims_config: { preferred_username: 'spoofed', iss: 'other' } },
+      { ...policy, allowed_scopes: ['openid', 'offline_access'] },
+    ]) {
+      expect((await patch(invalid)).status).toBe(422)
+    }
+    const beforeActivation = buildApp(registerApplications, {
+      session: sessionFor('user_owner'),
+      tenant: {
+        ...tenant,
+        signingKeys: {
+          ...tenant.signingKeys,
+          keys: [es.material, { ...rsa.material, status: 'id_token_next' }],
+        },
+      },
+    })
+    expect((await beforeActivation.request(url, request('PATCH', policy), env)).status).toBe(422)
+    const other = buildApp(registerApplications, {
+      session: sessionFor('user_b'),
+      tenant: { ...TENANT_B, signingKeys: tenant.signingKeys },
+    })
+    expect((await other.request(url, request('PATCH', policy), env)).status).toBe(404)
+    expect((await other.request(url, {}, env)).status).toBe(404)
+    expect(await fetchSettings()).toMatchObject(defaults)
+    const preserved = () =>
+      d1.database
+        .prepare(
+          'SELECT tenant_id, project_id, client_id, client_secret_hash, allowed_grant_types, allowed_scopes, redirect_uris, custom_claims_config FROM applications WHERE id = ?',
+        )
+        .get(created.id)
+    const old = preserved()
+    expect((await patch(policy)).status).toBe(200)
+    expect(await fetchSettings()).toMatchObject({ ...input, ...policy })
+    expect(preserved()).toEqual(old)
+    expect((await patch(defaults)).status).toBe(200)
+    expect(await fetchSettings()).toMatchObject(defaults)
+    expect(preserved()).toEqual(old)
+    const explicit = await app.request(base, request('POST', { ...input, ...policy }), env)
+    expect(explicit.status).toBe(201)
+    expect(await json(explicit)).toMatchObject(policy)
+    expect(await fetchSettings()).toMatchObject(defaults)
+  })
+})
 
 describe('applications 项目归属与项目管理者授权', () => {
   it('项目管理者只见本项目应用;不带 project_id 403;越项目 404', async () => {

@@ -13,6 +13,8 @@ import type {
   TenantPolicy,
 } from '@xid-kit/types'
 import {
+  SIGNING_ALGS,
+  SIGNING_KEY_STATUSES,
   hasCustomBranding,
   normalizeOrgBranding,
   normalizeDeliveryChannelsPolicy,
@@ -83,8 +85,6 @@ type OrgRow = typeof schema.organizations.$inferSelect
 type InstanceSigningKeyRow = typeof schema.instanceSigningKeys.$inferSelect
 type CustomHostnameRow = typeof schema.customHostnames.$inferSelect
 
-const SIGNING_ALGS = new Set<SigningAlg>(['ES256', 'RS256', 'PS256'])
-const SIGNING_STATUSES = new Set<SigningKeyStatus>(['active', 'next', 'retiring'])
 const DEFAULT_ORG_SLUG = 'default'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -195,7 +195,8 @@ function buildSigningKeySet(rows: InstanceSigningKeyRow[]): ActiveSigningKeySet 
   const keys: SigningKeyMaterial[] = rows
     .filter(
       (r) =>
-        SIGNING_ALGS.has(r.alg as SigningAlg) && SIGNING_STATUSES.has(r.status as SigningKeyStatus),
+        SIGNING_ALGS.includes(r.alg as SigningAlg) &&
+        SIGNING_KEY_STATUSES.includes(r.status as SigningKeyStatus),
     )
     .map((r) => ({
       kid: r.kid,
@@ -213,7 +214,7 @@ function buildSigningKeySet(rows: InstanceSigningKeyRow[]): ActiveSigningKeySet 
     }))
   const active = keys.find((k) => k.status === 'active')
   return {
-    activeKid: active?.kid ?? keys[0]?.kid ?? '',
+    activeKid: active?.kid ?? '',
     defaultAlg: active?.alg ?? 'ES256',
     keys,
   }
@@ -242,7 +243,7 @@ async function loadInstanceSigningKeys(
     .where(
       and(
         eq(schema.instanceSigningKeys.instanceId, instanceId),
-        inArray(schema.instanceSigningKeys.status, ['active', 'next', 'retiring']),
+        inArray(schema.instanceSigningKeys.status, [...SIGNING_KEY_STATUSES]),
       ),
     )
 }

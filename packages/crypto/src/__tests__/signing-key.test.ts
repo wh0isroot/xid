@@ -94,6 +94,26 @@ describe('planRotation (four-step rotation pure logic)', () => {
     ])
   })
 
+  it('keeps the default and ID token slots independent and ignores invalid transitions', () => {
+    const initial = [
+      { kid: 'default', status: 'active' },
+      { kid: 'pending', status: 'next' },
+      { kid: 'rsa', status: 'id_token_active' },
+      { kid: 'replacement', status: 'id_token_next' },
+    ] as const
+    const keys = planRotation(initial, 'promote_active', 'replacement')
+    expect(keys).toEqual([
+      initial[0],
+      initial[1],
+      { kid: 'rsa', status: 'retiring' },
+      { kid: 'replacement', status: 'id_token_active' },
+    ])
+    expect(planRotation(keys, 'promote_active', 'missing')).toEqual(keys)
+    expect(planRotation(keys, 'promote_active', 'rsa')).toEqual(keys)
+    expect(planRotation(keys, 'retire_old', 'default')).toEqual(keys)
+    expect(planRotation(keys, 'promote_active', 'pending').slice(2)).toEqual(keys.slice(2))
+  })
+
   it('retire_old removes the retired kid', () => {
     const plan = planRotation(
       [

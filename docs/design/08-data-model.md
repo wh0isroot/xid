@@ -517,10 +517,11 @@ entity).
 | dpop_bound_access_tokens            | integer boolean | NOT NULL                                      | `0`                                             | Registration requires DPoP (see chapter 03 section 9.0 step 6)                                                                                         |
 | access_token_format                 | text            | NOT NULL                                      | `'jwt'`                                         | `jwt`/`opaque` (see chapter 03 section 3)                                                                                                              |
 | access_token_ttl_sec                | integer number  | nullable                                      | null                                            | Nullable; NULL means inherit the tenant token policy (the three-level chain application -> org -> instance, bounds 60-86400, see chapter 03 section 3) |
-| id_token_signed_alg                 | text            | NOT NULL                                      | `'ES256'`                                       | Overridable per client (`RS256`/`PS256`)                                                                                                               |
+| id_token_signed_alg                 | text            | NOT NULL                                      | `'ES256'`                                       | ID token signer for this client (`ES256` or `RS256`)                                                                                                   |
+| id_token_include_preferred_username | integer boolean | NOT NULL                                      | false                                           | Allow the username in ID tokens with the granted profile scope                                                                                         |
 | first_party                         | integer boolean | NOT NULL                                      | `0`                                             | First-party clients skip consent (see chapter 03 section 10.5)                                                                                         |
 | require_org_context                 | integer boolean | NOT NULL                                      | `0`                                             | Force org selection (see chapter 02 section 4)                                                                                                         |
-| custom_claims_config                | text json       | NOT NULL                                      | `{}`                                            | Client-level custom claim injection declaration (see chapter 02 section 7.1; keys MUST be declared explicitly)                                         |
+| custom_claims_config                | text json       | NOT NULL                                      | `{}`                                            | Application policy controls only. ID token claims cannot be set here.                                                                                  |
 | registration_access_token_hash      | text            | nullable                                      | null                                            | The RFC 7592 dynamic registration management token hash                                                                                                |
 | status                              | text            | NOT NULL                                      | `'active'`                                      | `active`/`inactive`                                                                                                                                    |
 | created_at / updated_at             | integer ts_ms   | NOT NULL                                      | See 9.3                                         |                                                                                                                                                        |
@@ -1384,31 +1385,32 @@ Outbound IdP signing certificate rotation (`saml_idp_signing`, one set per tenan
 > columns** (which makes field-by-field reads and KEK decryption easier) rather than one JSON blob.
 > InstanceSigningKey (16.3) uses the same structure.
 
-### 16.3 instance_signing_keys (the instance issuer ES256 signing key, see the signing-keys rule)
+### 16.3 instance_signing_keys (instance issuer signing keys, see the signing-keys rule)
 
 **Key decision (security-relevant): the private key ciphertext iv, ciphertext, and tag are stored in
 three separate columns rather than as a JSON blob.** Rationale: three independent columns avoid JSON
 parsing overhead and field ordering ambiguity, consistent with CertStore (see 16.2).
 
-| Field                   | Type           | Constraints                  | Default      | Notes                                                                                                                                                                    |
-| ----------------------- | -------------- | ---------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| id                      | text           | PK                           | `sk_`+nanoid |                                                                                                                                                                          |
-| instance_id             | text           | NOT NULL, FK -> instances.id | --           | The instance issuer's default signing key                                                                                                                                |
-| kid                     | text           | NOT NULL                     | --           | The JWK key id used in the JWKS output; see `UNIQUE(instance_id,kid)`                                                                                                    |
-| alg                     | text           | NOT NULL                     | `'ES256'`    | `ES256` (default) / `RS256` / `PS256`                                                                                                                                    |
-| public_key_jwk          | text json      | NOT NULL                     | --           | The public JWK (served directly by the JWKS endpoint, see /jwks in chapter 03 section 1)                                                                                 |
-| private_key_iv          | blob buffer    | NOT NULL                     | --           | The AES-256-GCM IV (12 bytes)                                                                                                                                            |
-| private_key_ciphertext  | blob buffer    | NOT NULL                     | --           | The private key ciphertext wrapped by the KEK (AES-256-GCM); the plaintext private key exists only briefly inside the isolate (see the signing-keys rule)                |
-| private_key_tag         | blob buffer    | NOT NULL                     | --           | The GCM tag (16 bytes)                                                                                                                                                   |
-| kek_version             | integer number | NOT NULL                     | --           | The KEK version (the KEK lives in Workers Secrets; this enables rotation compatibility)                                                                                  |
-| status                  | text           | NOT NULL                     | `'active'`   | `active` (currently signing) / `next` (published but not signing) / `retiring` (an old public key awaiting deletion), the four-step rotation (see the signing-keys rule) |
-| activated_at            | integer ts_ms  | nullable                     | null         | When it became active                                                                                                                                                    |
-| retire_after            | integer ts_ms  | nullable                     | null         | Delete the public key once old tokens have expired                                                                                                                       |
-| created_at / updated_at | integer ts_ms  | NOT NULL                     | See 9.3      |                                                                                                                                                                          |
+| Field                   | Type           | Constraints                  | Default      | Notes                                                                                                                                                     |
+| ----------------------- | -------------- | ---------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| id                      | text           | PK                           | `sk_`+nanoid |                                                                                                                                                           |
+| instance_id             | text           | NOT NULL, FK -> instances.id | --           | Issuer signing key for the given instance                                                                                                                 |
+| kid                     | text           | NOT NULL                     | --           | The JWK key id used in the JWKS output; see `UNIQUE(instance_id,kid)`                                                                                     |
+| alg                     | text           | NOT NULL                     | `'ES256'`    | `ES256` (default) / `RS256` / `PS256`                                                                                                                     |
+| public_key_jwk          | text json      | NOT NULL                     | --           | Public coordinates projected by the JWKS endpoint                                                                                                         |
+| private_key_iv          | blob buffer    | NOT NULL                     | --           | The AES-256-GCM IV (12 bytes)                                                                                                                             |
+| private_key_ciphertext  | blob buffer    | NOT NULL                     | --           | The private key ciphertext wrapped by the KEK (AES-256-GCM); the plaintext private key exists only briefly inside the isolate (see the signing-keys rule) |
+| private_key_tag         | blob buffer    | NOT NULL                     | --           | The GCM tag (16 bytes)                                                                                                                                    |
+| kek_version             | integer number | NOT NULL                     | --           | The KEK version (the KEK lives in Workers Secrets; this enables rotation compatibility)                                                                   |
+| status                  | text           | NOT NULL                     | `'active'`   | `active`, `next`, `id_token_active`, `id_token_next`, `retiring` or `retired`                                                                             |
+| activated_at            | integer ts_ms  | nullable                     | null         | When it became active                                                                                                                                     |
+| retire_after            | integer ts_ms  | nullable                     | null         | Earliest time to remove this key from JWKS                                                                                                                |
+| created_at / updated_at | integer ts_ms  | NOT NULL                     | See 9.3      |                                                                                                                                                           |
 
-Indexes: `UNIQUE(instance_id, kid)`, `INDEX(instance_id, status)`. JWKS publishes every unexpired
-public key with `status IN (active,next,retiring)` (multiple kids coexist so rotation never interrupts
-verification, see the signing-keys rule).
+Keep the existing default `active` and unique `next` slot. Additional ID token keys use
+`id_token_next` and `id_token_active`, each unique per instance and algorithm. This keeps
+older Workers from choosing an additional signer as the default during a rollback. JWKS
+includes all four states and `retiring`. A retired key stays in storage and leaves JWKS.
 
 ### 16.5 directories (SCIM directory connections, see chapter 04 sections 6 and 10.2)
 

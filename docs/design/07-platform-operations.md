@@ -28,10 +28,10 @@
 - Queue dead-letter operations: redacted metadata for every business Queue, per-queue counts,
   encrypted replay of one message or up to 25 messages from one source Queue with a per-message
   result, and an auditable operator action
-- Signing keys: the instance settings page lists the `next`, `active`, and `retiring` keys. Promoting
-  a `next` key to active (rotation step 3) is an explicit action that needs a fresh step-up and is
-  allowed only after the key has been published for the JWKS cache TTL; it writes
-  `platform.signing_key.activated`
+- Instance settings distinguish default signing keys from RS256 keys for ID tokens. A manager
+  can publish a new RS256 public key and activate it after the JWKS cache TTL. Both actions require
+  fresh step-up and write `platform.signing_key.published` or `platform.signing_key.activated`.
+  Activation replaces only a key with the same purpose and algorithm.
 - Instance settings also show read-only deployment state for bot protection, email sending, custom
   domains, and the billing adapter (`configured`, `not_configured`, or `misconfigured` for a partial
   pair) without exposing any secret

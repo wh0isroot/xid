@@ -9,7 +9,7 @@ import {
   generateAuthorizationCode,
   hasScope,
   leftHalfHash,
-  signClaims,
+  signIdTokenClaims,
 } from '@xid-kit/protocol'
 import type { AuthorizeRequest, ClientRegistration } from '@xid-kit/protocol'
 import { createTenantDb, schema } from '@xid-kit/db'
@@ -19,7 +19,8 @@ import type { Context, Hono } from 'hono'
 import * as v from 'valibot'
 import type { SessionData, XidHonoEnv } from '../lib/types'
 import { clientRequiresBba, clientRequiresFapi } from './client-policy'
-import { findClient, loadActiveSigner, resolveAccessTtlSec } from './shared'
+import { findClient, loadActiveSigner, loadIdTokenSigner, resolveAccessTtlSec } from './shared'
+import { assertActiveTokenUser } from './token-issue'
 import type { ClientRow } from './shared'
 import {
   isJwtResponseMode,
@@ -260,6 +261,19 @@ async function emitCode(
   const ctx = c.get('tenant')
   const now = Math.floor(Date.now() / 1000)
   const generated = generateAuthorizationCode(now, AUTH_CODE_TTL_SEC)
+  const out: RawParams = { code: generated.code, iss: ctx.issuer }
+  if (input.req.responseType === 'code id_token') {
+    const token = await issueHybridIdToken(c, { ...input, code: generated.code, now })
+    if (!token.ok) {
+      return emitRedirectError(c, {
+        req: input.req,
+        responseMode: input.params['response_mode'],
+        error: token.error.code,
+        description: token.error.message,
+      })
+    }
+    out['id_token'] = token.value
+  }
   const db = createTenantDb(c.env.DB, ctx)
   await db.authorizationCodes.insert({
     code: generated.code,
@@ -287,18 +301,6 @@ async function emitCode(
     expiresAt: new Date(generated.expiresAt * 1000),
   })
   const mode = resolveResponseMode(input.params['response_mode'], input.req.responseType)
-  const out: RawParams = { code: generated.code, iss: ctx.issuer }
-  if (input.req.responseType === 'code id_token') {
-    out['id_token'] = await issueHybridIdToken(c, {
-      code: generated.code,
-      req: input.req,
-      client: input.client,
-      userId: input.userId,
-      sessionId: input.sessionId,
-      session: input.session,
-      now,
-    })
-  }
   if (input.req.state !== undefined) out['state'] = input.req.state
   if (isJwtResponseMode(mode)) {
     const signer = await loadActiveSigner(ctx, c.env.KEK)
@@ -325,13 +327,26 @@ async function issueHybridIdToken(
     session: Pick<SessionData, 'acr' | 'amr'> & { authTime: number }
     now: number
   },
-): Promise<string> {
+): Promise<Result<string, XidError>> {
   const ctx = c.get('tenant')
-  const signer = await loadActiveSigner(ctx, c.env.KEK)
+  const user = await assertActiveTokenUser({ c, client: input.client }, input.userId)
+  if (!user.ok) {
+    return {
+      ok: false,
+      error: { code: 'access_denied', message: 'Access denied', httpStatus: 403 },
+    }
+  }
+  const signer = await loadIdTokenSigner(c, input.client)
+  if (!signer) {
+    return {
+      ok: false,
+      error: { code: 'server_error', message: 'ID token signing unavailable', httpStatus: 500 },
+    }
+  }
   const cHash = await leftHalfHash(input.code)
   const claims = buildIdTokenClaims({
     ctx,
-    subject: { userId: input.userId },
+    subject: user.value,
     clientId: input.req.clientId,
     authContext: {
       ...(input.req.nonce !== undefined ? { nonce: input.req.nonce } : {}),
@@ -345,7 +360,7 @@ async function issueHybridIdToken(
     ttlSec: resolveAccessTtlSec(ctx, input.client.accessTokenTtlSec),
     cHash,
   })
-  return signClaims(ctx, signer.privateKey, claims)
+  return { ok: true, value: await signIdTokenClaims(ctx, signer, claims) }
 }
 
 async function resolveAuthorizationDetails(

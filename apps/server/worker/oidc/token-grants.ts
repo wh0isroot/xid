@@ -24,6 +24,7 @@ import {
   issueUserAccessTokenWithMetadata,
   assertActiveTokenUser,
   persistAccessTokenIssuance,
+  prepareIdTokenSigner,
   resolveResource,
   resolveTokenGrantContext,
   tokenResponseBody,
@@ -31,7 +32,7 @@ import {
 import type { TokenContext } from './token-issue'
 import { normalizeIssuedAcr } from '../lib/auth-context'
 import { createPersistedId } from '../lib/persisted-id'
-import { refreshTtlSecOf } from './shared'
+import { type ActiveSigner, refreshTtlSecOf } from './shared'
 
 type GrantResult = Result<Record<string, unknown>, XidError>
 type CodeRow = typeof schema.authorizationCodes.$inferSelect
@@ -51,6 +52,8 @@ export async function grantAuthorizationCode(tc: TokenContext): Promise<GrantRes
   if (!checked.ok) return checked
   const pkceErr = await checkPkce(tc, candidate)
   if (pkceErr) return pkceErr
+  const signer = await prepareIdTokenSigner(tc, candidate.scope)
+  if (!signer.ok) return signer
 
   // 绑定验证通过后才条件消费。CAS 失败表示已被有效交换，必须建立重放撤销栅栏。
   const consumed = await db.authorizationCodes.update(
@@ -63,11 +66,15 @@ export async function grantAuthorizationCode(tc: TokenContext): Promise<GrantRes
     return fail('invalid_grant', 'authorization code already used or unknown')
   }
 
-  return issueForCode(tc, rec)
+  return issueForCode(tc, rec, signer.value)
 }
 
 // 9.1 第 8 步:签发 access(含 RBAC claims)(+id_token if openid)(+refresh if offline_access)。
-async function issueForCode(tc: TokenContext, rec: CodeRow): Promise<GrantResult> {
+async function issueForCode(
+  tc: TokenContext,
+  rec: CodeRow,
+  signer: ActiveSigner | null,
+): Promise<GrantResult> {
   const grantContext = await resolveTokenGrantContext(tc, {
     userId: rec.userId,
     activeOrgId: rec.activeOrgId ?? null,
@@ -101,10 +108,10 @@ async function issueForCode(tc: TokenContext, rec: CodeRow): Promise<GrantResult
     authorizationCode: rec.code,
   })
   if (!tracked) return fail('invalid_grant', 'authorization code replay detected')
-  const scopes = rec.scope.split(' ')
-  const idToken = scopes.includes('openid')
+  const idToken = signer
     ? await issueIdToken(tc, {
-        userId: rec.userId,
+        subject: issued.value.idTokenSubject,
+        signer,
         scope: rec.scope,
         nonce: rec.nonce,
         authTime: Math.floor(rec.authTime.getTime() / 1000),
@@ -317,6 +324,8 @@ async function rotateAndIssue(
 ): Promise<GrantResult> {
   const activeUser = await assertActiveTokenUser(tc, old.userId)
   if (!activeUser.ok) return activeUser
+  const signer = await prepareIdTokenSigner(tc, scope)
+  if (!signer.ok) return signer
   const { issued, revokedOld } = await rotateRefresh({
     old,
     scope,
@@ -367,9 +376,10 @@ async function rotateAndIssue(
     refreshFamilyId: old.familyId,
   })
   if (!tracked) return fail('invalid_grant', 'refresh token replay detected; family revoked')
-  const idToken = scope.split(' ').includes('openid')
+  const idToken = signer.value
     ? await issueIdToken(tc, {
-        userId: old.userId,
+        subject: accessResult.value.idTokenSubject,
+        signer: signer.value,
         scope,
         nonce: null,
         authTime: old.authTime,

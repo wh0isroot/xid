@@ -5,8 +5,10 @@
 import { importJwkForVerify, loadSigningKey } from '@xid-kit/crypto'
 import type { VerifyKeySet } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
+import { idTokenSigningKey } from '@xid-kit/protocol'
+import { AppError } from '../lib/errors'
 import { DEFAULT_TOKEN_POLICY } from '@xid-kit/types'
-import type { SigningAlg, TenantContext, TokenPolicy } from '@xid-kit/types'
+import type { SigningAlg, SigningKeyMaterial, TenantContext, TokenPolicy } from '@xid-kit/types'
 import { and, eq } from 'drizzle-orm'
 import type { Context } from 'hono'
 import type { BaseIssue } from 'valibot'
@@ -102,15 +104,36 @@ export async function findTenantClient(
   return row
 }
 
-// 从 TenantContext active 密钥集载入签名私钥(信封解密 -> 不可导出 importKey,见 signing-keys rule)。
-export async function loadActiveSigner(ctx: TenantContext, kekB64: string): Promise<ActiveSigner> {
-  const kid = ctx.signingKeys.activeKid
-  const material = ctx.signingKeys.keys.find((k) => k.kid === kid)
-  if (!material) {
-    throw new Error('active signing key material not found in TenantContext')
+async function loadSigner(material: SigningKeyMaterial, kekB64: string): Promise<ActiveSigner> {
+  const kek = decodeKek(kekB64)
+  try {
+    const privateKey = await loadSigningKey(material.encryptedPrivateKey, kek)
+    return { kid: material.kid, alg: material.alg, privateKey }
+  } catch (cause) {
+    throw new AppError('server_error', { httpStatus: 500, cause })
+  } finally {
+    kek.fill(0)
   }
-  const privateKey = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
-  return { kid, alg: material.alg, privateKey }
+}
+
+export async function loadActiveSigner(ctx: TenantContext, kekB64: string): Promise<ActiveSigner> {
+  const { activeKid, keys } = ctx.signingKeys
+  const material = keys.find((key) => key.kid === activeKid && key.status === 'active')
+  if (!material) throw new AppError('server_error', { httpStatus: 500 })
+  return loadSigner(material, kekB64)
+}
+
+// The registered application is the only source of the ID token algorithm.
+// A client JWKS authenticates requests and is never an issuer signing source.
+export async function loadIdTokenSigner(
+  c: Context<XidHonoEnv>,
+  client: ClientRow,
+  current?: ActiveSigner,
+): Promise<ActiveSigner | null> {
+  const material = idTokenSigningKey(c.get('tenant'), client.idTokenSignedAlg)
+  if (!material) return null
+  if (current?.kid === material.kid && current.alg === material.alg) return current
+  return loadSigner(material, c.env.KEK)
 }
 
 // 把 TenantContext 公钥集导入为 VerifyKeySet(校验本 issuer 签发的 token,如 token-exchange / end_session)。

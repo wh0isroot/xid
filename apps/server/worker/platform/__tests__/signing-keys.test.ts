@@ -1,5 +1,7 @@
+import { resolveTenantContextByIdInInstance } from '@xid-kit/db'
 import { TOKEN_POLICY_BOUNDS } from '@xid-kit/types'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { rotateSigningKeysCheck } from '../../crons/daily'
 import { JWKS_CACHE_TTL_SEC } from '../../lib/ttl'
 import type { SessionData } from '../../lib/types'
 import {
@@ -7,6 +9,7 @@ import {
   buildApp,
   makeSession,
   stepUpCookieFor,
+  TENANT,
   TEST_PEPPER,
 } from '../../me/__tests__/harness'
 import { seedOrganization, seedUser, SqliteD1 } from '../../me/__tests__/sqlite-d1'
@@ -111,19 +114,36 @@ function harness(options: { manager?: boolean } = {}): Harness {
     CACHE: { delete: cacheDelete },
     AUDIT_QUEUE: { send: auditSend },
     PEPPER: TEST_PEPPER,
+    KEK: btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))),
   })
   return { db, env, cacheDelete, auditSend, session: makeSession({ userId: 'u_admin' }) }
 }
 
 function appFor(session: SessionData) {
-  return buildApp({ register: registerPlatformSigningKeyRoutes, session })
+  return buildApp({
+    register: registerPlatformSigningKeyRoutes,
+    session,
+    tenant: { ...TENANT, instanceId: 'inst_1' },
+  })
 }
 
 async function activate(h: Harness, kid: string, withStepUp = true): Promise<Response> {
   const headers: Record<string, string> = withStepUp
     ? { cookie: await stepUpCookieFor(h.session) }
     : {}
-  return appFor(h.session).request(`${BASE}/${kid}/activate`, { method: 'POST', headers }, h.env)
+  const resolved = await resolveTenantContextByIdInInstance(
+    new Request(BASE),
+    h.env,
+    't_1',
+    'inst_1',
+  )
+  if (!resolved.ok || !('tenant' in resolved.value)) throw new Error('Fixture tenant unavailable')
+  const app = buildApp({
+    register: registerPlatformSigningKeyRoutes,
+    session: h.session,
+    tenant: resolved.value.tenant,
+  })
+  return app.request(`${BASE}/${kid}/activate`, { method: 'POST', headers }, h.env)
 }
 
 function statuses(db: SqliteD1): Record<string, unknown> {
@@ -141,6 +161,154 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+})
+
+async function publish(h: Harness, body: unknown = { alg: 'RS256' }, withStepUp = true) {
+  return appFor(h.session).request(
+    BASE,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(withStepUp ? { cookie: await stepUpCookieFor(h.session) } : {}),
+      },
+      body: JSON.stringify(body),
+    },
+    h.env,
+  )
+}
+
+function pendingRsaKid(h: Harness): string {
+  const rows = h.db.rows(
+    "SELECT kid FROM instance_signing_keys WHERE alg = 'RS256' AND status = 'id_token_next'",
+  )
+  expect(rows).toHaveLength(1)
+  return String(rows[0]?.['kid'])
+}
+
+describe('additional ID token signing keys', () => {
+  it('requires a manager, fresh step-up and strict server-generated RSA key input', async () => {
+    expect((await publish(harness({ manager: false }))).status).toBe(403)
+    const h = harness()
+    expect((await publish(h, undefined, false)).status).toBe(401)
+    for (const body of [
+      { alg: 'ES256' },
+      { alg: 'PS256' },
+      { alg: 'none' },
+      { alg: 'RS256', jwk: {} },
+      { alg: 'RS256', kid: 'untrusted' },
+      { alg: 'RS256', replaceKid: '' },
+    ]) {
+      expect((await publish(h, body)).status).toBe(422)
+    }
+    expect((await publish(h, { alg: 'RS256', replaceKid: 'key_active' })).status).toBe(409)
+    expect(h.db.rows("SELECT id FROM instance_signing_keys WHERE alg = 'RS256'")).toHaveLength(0)
+    expect(h.db.rows('SELECT id FROM platform_audit_outbox')).toHaveLength(0)
+  })
+
+  it('cannot manage an instance outside the resolved issuer', async () => {
+    const h = harness()
+    const app = buildApp({
+      register: registerPlatformSigningKeyRoutes,
+      session: h.session,
+      tenant: { ...TENANT, instanceId: 'other' },
+    })
+    expect((await app.request(BASE, {}, h.env)).status).toBe(404)
+  })
+
+  it('never promotes an undecryptable or mismatched candidate', async () => {
+    const h = harness()
+    expect((await publish(h)).status).toBe(201)
+    const kid = pendingRsaKid(h)
+    vi.setSystemTime(NOW + HOUR_MS)
+    const other = harness()
+    expect((await activate({ ...h, env: { ...h.env, KEK: other.env.KEK } }, kid)).status).toBe(500)
+    expect((await publish(other)).status).toBe(201)
+    const [row] = other.db.rows(
+      "SELECT public_key_jwk FROM instance_signing_keys WHERE status = 'id_token_next'",
+    )
+    h.db.rows(
+      'UPDATE instance_signing_keys SET public_key_jwk = ? WHERE kid = ?',
+      String(row?.['public_key_jwk']),
+      kid,
+    )
+    expect((await activate(h, kid)).status).toBe(500)
+    expect(statuses(h.db)).toMatchObject({ [kid]: 'id_token_next', key_active: 'active' })
+    expect(
+      h.db.rows(
+        "SELECT id FROM platform_audit_outbox WHERE action = 'platform.signing_key.activated'",
+      ),
+    ).toHaveLength(0)
+  })
+
+  it('publishes one encrypted RSA key, waits for caches and rotates only its own slot', async () => {
+    const h = harness()
+    const result = await Promise.all([publish(h), publish(h)])
+    expect(result.map((r) => r.status).sort()).toEqual([201, 409])
+    const kid = pendingRsaKid(h)
+    const raw = await result.find((r) => r.status === 201)?.text()
+    expect(raw).not.toMatch(/private|ciphertext|iv"|tag"|kek|jwk/i)
+    const keys = JSON.parse(raw ?? '{}') as { data: unknown[] }
+    expect(keys.data).toContainEqual(
+      expect.objectContaining({
+        kid,
+        alg: 'RS256',
+        idTokenOnly: true,
+        status: 'next',
+        activatableAt: NOW + HOUR_MS,
+      }),
+    )
+    const [stored] = h.db.rows(
+      'SELECT length(private_key_iv) iv, length(private_key_tag) tag, length(private_key_ciphertext) len, public_key_jwk FROM instance_signing_keys WHERE kid = ?',
+      kid,
+    )
+    expect(stored).toMatchObject({ iv: 12, tag: 16 })
+    expect(Number(stored?.['len'])).toBeGreaterThan(256)
+    expect(String(stored?.['public_key_jwk'])).not.toMatch(/"(?:d|p|q|dp|dq|qi|oth)":/)
+    expect((await activate(h, kid)).status).toBe(409)
+    vi.setSystemTime(NOW + HOUR_MS)
+    expect((await activate(h, kid)).status).toBe(200)
+    expect(statuses(h.db)).toMatchObject({
+      [kid]: 'id_token_active',
+      key_active: 'active',
+      key_next: 'next',
+    })
+    expect((await publish(h)).status).toBe(409)
+    expect((await publish(h, { alg: 'RS256', replaceKid: 'stale' })).status).toBe(409)
+    expect((await publish(h, { alg: 'RS256', replaceKid: kid })).status).toBe(201)
+    const replacement = pendingRsaKid(h)
+    vi.setSystemTime(NOW + 2 * HOUR_MS)
+    expect((await activate(h, replacement)).status).toBe(200)
+    expect(statuses(h.db)).toMatchObject({
+      [kid]: 'retiring',
+      [replacement]: 'id_token_active',
+      key_active: 'active',
+      key_next: 'next',
+    })
+    const audits = h.db.rows('SELECT action, payload FROM platform_audit_outbox')
+    expect(audits).toHaveLength(4)
+    expect(audits.filter((a) => a['action'] === 'platform.signing_key.published')).toHaveLength(2)
+    expect(JSON.stringify(audits)).not.toMatch(/private|ciphertext|kek|jwk/i)
+    const grace = (TOKEN_POLICY_BOUNDS.accessTokenTtlSec.max + JWKS_CACHE_TTL_SEC) * 1000
+    vi.setSystemTime(NOW + 2 * HOUR_MS + grace - 1)
+    await rotateSigningKeysCheck(h.env)
+    expect(statuses(h.db)[kid]).toBe('retiring')
+    vi.setSystemTime(NOW + 2 * HOUR_MS + grace + 1)
+    await rotateSigningKeysCheck(h.env)
+    expect(statuses(h.db)[kid]).toBe('retired')
+    vi.setSystemTime(NOW + 91 * 24 * HOUR_MS)
+    await rotateSigningKeysCheck(h.env)
+    const staged = pendingRsaKid(h)
+    await rotateSigningKeysCheck(h.env)
+    expect(pendingRsaKid(h)).toBe(staged)
+    expect((await activate(h, 'key_next')).status).toBe(200)
+    expect(statuses(h.db)).toMatchObject({
+      [replacement]: 'id_token_active',
+      [staged]: 'id_token_next',
+      key_active: 'retiring',
+      key_next: 'active',
+    })
+  })
 })
 
 describe('GET /v1/platform/signing-keys', () => {
@@ -256,7 +424,8 @@ describe('POST /v1/platform/signing-keys/:kid/activate', () => {
       previousKid: 'key_active',
     })
     expect(h.auditSend).toHaveBeenCalledTimes(1)
-    expect(h.cacheDelete).toHaveBeenCalledWith('jwks:https://xid.dev:key_active')
+    // JWKS cache entries now track the full public set and expire independently.
+    expect(h.cacheDelete).not.toHaveBeenCalled()
   })
 
   it('rejects a second activation of the same key', async () => {

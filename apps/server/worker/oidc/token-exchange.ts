@@ -7,7 +7,7 @@ import { verifyJwt } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { eq } from 'drizzle-orm'
 import type { Result, XidError } from '@xid-kit/types'
-import { buildVerifyKeySet, refreshTtlSecOf } from './shared'
+import { buildVerifyKeySet, loadIdTokenSigner, refreshTtlSecOf } from './shared'
 import { TOKEN_EXCHANGE_ID_TOKEN_TTL_SEC } from '../lib/ttl'
 import {
   accessOptions,
@@ -17,6 +17,7 @@ import {
   issueAccessToken,
   issueIdToken,
   issueRefreshIfAllowed,
+  prepareIdTokenSigner,
   resolveResource,
   tokenResponseBody,
   tokenType,
@@ -119,9 +120,12 @@ async function issueDeviceTokens(
     scope,
     audience: tc.clientId,
   })
-  const idToken = approved.scopes.includes('openid')
+  const signer = await prepareIdTokenSigner(tc, scope)
+  if (!signer.ok) return signer
+  const idToken = signer.value
     ? await issueIdToken(tc, {
-        userId: approved.userId,
+        subject: activeUser.value,
+        signer: signer.value,
         scope,
         nonce: null,
         authTime: tc.now,
@@ -208,6 +212,10 @@ async function verifySubjectToken(
     expectedIssuer: ctx.issuer,
   })
   if (!verified.ok) return fail('invalid_grant', 'subject_token verification failed')
+  const tenantId = verified.value.payload['tenant_id']
+  if (tenantId !== undefined && tenantId !== ctx.tenantId) {
+    return fail('invalid_grant', 'subject_token verification failed')
+  }
   const subjectSub = verified.value.payload.sub
   if (typeof subjectSub !== 'string') return fail('invalid_grant', 'subject_token missing sub')
   if (!matchesTokenType(verified.value.payload as Record<string, unknown>, subjectType)) {
@@ -334,6 +342,8 @@ async function resolveActor(
   const actor = await verifyJwt(actorToken, keySet, { now: tc.now, expectedIssuer: ctx.issuer })
   if (
     !actor.ok ||
+    (actor.value.payload['tenant_id'] !== undefined &&
+      actor.value.payload['tenant_id'] !== ctx.tenantId) ||
     typeof actor.value.payload.sub !== 'string' ||
     !matchesTokenType(actor.value.payload as Record<string, unknown>, actorType)
   ) {
@@ -407,8 +417,11 @@ async function issueExchangedIdToken(
     scope: input.scope,
     audience: input.audience,
   })
+  const signer = await loadIdTokenSigner(tc.c, tc.client, tc.signer)
+  if (!signer) return fail('server_error', 'ID token signing unavailable', 500)
   const idToken = await issueIdToken(tc, {
-    userId: input.subjectSub,
+    subject: activeUser.value,
+    signer,
     scope: input.scope,
     nonce: null,
     authTime: tc.now,

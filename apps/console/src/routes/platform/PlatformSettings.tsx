@@ -663,10 +663,10 @@ function useSectionSummaries(
 ): Record<SectionId, ReactNode> {
   const { t } = useLingui()
   const domain = settings.primaryDomain
-  const next = keys?.find((key) => key.status === 'next')
-  const active = keys?.find((key) => key.status === 'active')
-  const nextReady =
-    next?.activatableAt !== null && next !== undefined && (next.activatableAt ?? 0) <= Date.now()
+  const active = keys?.find((key) => key.status === 'active' && !key.idTokenOnly)
+  const nextReady = keys?.some(
+    (key) => key.status === 'next' && key.activatableAt !== null && key.activatableAt <= Date.now(),
+  )
   const mfaLabel: Record<PlatformMfaPolicy, string> = {
     disabled: t`Two-step verification off`,
     optional: t`Two-step verification optional`,
@@ -768,7 +768,8 @@ export default function PlatformSettingsPage(): ReactNode {
   const settings = settingsQuery.data
   const domain = settings?.primaryDomain ?? ''
   const keys = keysQuery.data?.data
-  const signingAlg = keys?.find((key) => key.status === 'active')?.alg ?? keys?.[0]?.alg ?? 'ES256'
+  const signingAlg =
+    keys?.find((key) => key.status === 'active' && !key.idTokenOnly)?.alg ?? 'ES256'
 
   const isLoaded = settings !== undefined
   useEffect(() => {
@@ -826,9 +827,9 @@ export default function PlatformSettingsPage(): ReactNode {
               title={<Trans>Signing keys</Trans>}
               description={
                 <Trans>
-                  {signingAlg} keys that sign every token on {domain}. A new key is published
-                  automatically every 90 days; making it the active key is up to you, after apps
-                  have refreshed their key cache (1 hour).
+                  {signingAlg} is the default on {domain}. Apps can use RS256 for ID tokens. After
+                  90 days, a replacement is published for each active key. You decide when to
+                  activate it.
                 </Trans>
               }
             >

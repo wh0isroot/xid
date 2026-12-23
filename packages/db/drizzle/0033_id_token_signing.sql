@@ -1,0 +1,2 @@
+ALTER TABLE `applications` ADD `id_token_include_preferred_username` integer DEFAULT false NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX `instance_signing_keys_id_token_unq` ON `instance_signing_keys` (`instance_id`,`alg`,`status`) WHERE "instance_signing_keys"."status" IN ('id_token_next', 'id_token_active');

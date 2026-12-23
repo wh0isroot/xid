@@ -1,7 +1,8 @@
 // /authorize 续跑:consent 决定回到 /authorize 由唯一的 emitCode 签发;max_age 超龄重新认证不循环。
 
 import { describe, expect, it } from 'vitest'
-import { exportPublicJwk, signJwt } from '@xid-kit/crypto'
+import { leftHalfHash } from '@xid-kit/protocol'
+import { exportPublicJwk, importJwkForVerify, signJwt, verifyJwt } from '@xid-kit/crypto'
 import type { TenantContext } from '@xid-kit/types'
 import type { Hono } from 'hono'
 import { issueStepUpToken } from '../../auth/mfa'
@@ -96,8 +97,11 @@ type Harness = {
   appFor: (sess: SessionData | null) => Hono<XidHonoEnv>
 }
 
-async function harness(tables: TableSet): Promise<Harness & { ctx: TenantContext }> {
-  const { ctx, kekB64 } = await buildTestTenant()
+async function harness(
+  tables: TableSet,
+  withRsa = false,
+): Promise<Harness & { ctx: TenantContext }> {
+  const { ctx, kekB64 } = await buildTestTenant(withRsa ? 'id_token_active' : undefined)
   const capture: D1Capture = { inserts: [], updates: [] }
   const { ns } = makeStatefulFakeDoNs()
   const env = makeEnv({
@@ -184,7 +188,10 @@ describe('/authorize consent continuation', () => {
   })
 
   it('hybrid response_type 批准后 fragment 同时返回 code 和 id_token', async () => {
-    const h = await harness({ applications: [thirdPartyApp()] })
+    const h = await harness({
+      applications: [thirdPartyApp()],
+      users: [{ id: 'u_1', tenant_id: 't_1', status: 'active', deleted_at: null }],
+    })
 
     const res = await consentRoundTrip(
       h,
@@ -195,6 +202,98 @@ describe('/authorize consent continuation', () => {
     const fragment = new URLSearchParams(new URL(res.headers.get('location') ?? '').hash.slice(1))
     expect(fragment.get('code')).toMatch(/^ac_/)
     expect(fragment.get('id_token')).toBeTruthy()
+  })
+
+  it('binds a hybrid RSA ID token to the authorization code, nonce and granted profile', async () => {
+    const username = `user-${crypto.randomUUID()}`
+    const h = await harness(
+      {
+        applications: [
+          thirdPartyApp({ id_token_signed_alg: 'RS256', id_token_include_preferred_username: 1 }),
+        ],
+        users: [{ id: 'u_1', tenant_id: 't_1', username, status: 'active', deleted_at: null }],
+      },
+      true,
+    )
+    const response = await consentRoundTrip(
+      h,
+      { ...PARAMS, response_type: 'code id_token', nonce: 'hybrid' },
+      true,
+    )
+    const fragment = new URLSearchParams(
+      new URL(response.headers.get('location') ?? '').hash.slice(1),
+    )
+    const key = h.ctx.signingKeys.keys[1]!
+    const publicKey = await importJwkForVerify({
+      ...key.publicKeyJwk,
+      kid: key.kid,
+      alg: key.alg,
+      use: 'sig',
+    })
+    const verified = await verifyJwt(
+      fragment.get('id_token') ?? '',
+      {
+        keys: [{ kid: key.kid, alg: key.alg, publicKey }],
+      },
+      { expectedIssuer: h.ctx.issuer, expectedAudience: CLIENT_ID },
+    )
+    expect(fragment.get('code')).toMatch(/^ac_/)
+    expect(verified).toMatchObject({
+      ok: true,
+      value: {
+        header: { alg: 'RS256', kid: key.kid },
+        payload: {
+          sub: 'u_1',
+          preferred_username: username,
+          nonce: 'hybrid',
+          c_hash: await leftHalfHash(fragment.get('code') ?? ''),
+        },
+      },
+    })
+  })
+
+  it('does not create a hybrid authorization code without the configured signer', async () => {
+    const h = await harness({
+      applications: [thirdPartyApp({ id_token_signed_alg: 'RS256' })],
+      users: [{ id: 'u_1', tenant_id: 't_1', status: 'active', deleted_at: null }],
+    })
+    const response = await consentRoundTrip(
+      h,
+      { ...PARAMS, response_type: 'code id_token', nonce: 'hybrid' },
+      true,
+    )
+    const fragment = new URLSearchParams(
+      new URL(response.headers.get('location') ?? '').hash.slice(1),
+    )
+    expect(fragment.get('error')).toBe('server_error')
+    expect(fragment.has('code')).toBe(false)
+    expect(fragment.has('id_token')).toBe(false)
+    expect(h.capture.inserts.some((item) => item.table === 'authorization_codes')).toBe(false)
+  })
+
+  it.each([
+    ['missing', []],
+    ['inactive', [{ id: 'u_1', tenant_id: 't_1', status: 'suspended', deleted_at: null }]],
+    ['deleted', [{ id: 'u_1', tenant_id: 't_1', status: 'active', deleted_at: 1 }]],
+    ['another tenant', [{ id: 'u_1', tenant_id: 't_2', status: 'active', deleted_at: null }]],
+  ] as const)('denies a hybrid grant for a user who is %s', async (_, users) => {
+    const h = await harness({
+      applications: [thirdPartyApp({ id_token_include_preferred_username: 1 })],
+      users: [...users],
+    })
+    const response = await consentRoundTrip(
+      h,
+      { ...PARAMS, response_type: 'code id_token', nonce: 'hybrid' },
+      true,
+    )
+    const fragment = new URLSearchParams(
+      new URL(response.headers.get('location') ?? '').hash.slice(1),
+    )
+    expect(fragment.get('error')).toBe('access_denied')
+    expect(fragment.get('state')).toBe(PARAMS.state)
+    expect(fragment.has('id_token')).toBe(false)
+    expect(fragment.has('code')).toBe(false)
+    expect(h.capture.inserts.some((item) => item.table === 'authorization_codes')).toBe(false)
   })
 
   it('拒绝后按 response_mode 回跳 access_denied,不签发 code', async () => {

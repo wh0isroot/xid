@@ -113,6 +113,10 @@ export const instanceSigningKeys = sqliteTable(
     uniqueIndex('instance_signing_keys_instance_next_unq')
       .on(t.instanceId)
       .where(sql`${t.status} = 'next'`),
+    // 独立于默认 next 槽。旧 Worker 不会将额外的签名密钥提升为实例默认密钥。
+    uniqueIndex('instance_signing_keys_id_token_unq')
+      .on(t.instanceId, t.alg, t.status)
+      .where(sql`${t.status} IN ('id_token_next', 'id_token_active')`),
     index('instance_signing_keys_instance_status_idx').on(t.instanceId, t.status),
   ],
 )

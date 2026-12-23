@@ -132,6 +132,72 @@ describe('protected resource metadata endpoint', () => {
 })
 
 describe('jwks endpoint', () => {
+  it('reuses the same KV namespace through RSA publication, activation and removal', async () => {
+    const { ctx } = await buildTestTenant('id_token_next')
+    const [es, rsa] = ctx.signingKeys.keys
+    if (!es || !rsa) throw new Error('Expected a dual key fixture')
+    const env = makeEnv({ CACHE: makeFakeKv() })
+    const app = makeApp(ctx, (router) => {
+      registerDiscoveryRoutes(router)
+      registerJwksRoutes(router)
+    })
+    const read = async (path: string) => (await app.request(ctx.issuer + path, {}, env)).json()
+    const metadata = () => read('/.well-known/openid-configuration')
+    const jwks = () => read('/jwks')
+    const legacy = { id_token_signing_alg_values_supported: ['ES256'] }
+    ctx.signingKeys.keys = [es]
+    const original = await jwks()
+    expect(await metadata()).toMatchObject(legacy)
+    ctx.signingKeys.keys = [es, rsa]
+    const staged = await jwks()
+    expect(staged).toMatchObject({
+      keys: [
+        { kid: es.kid, alg: 'ES256' },
+        { kid: rsa.kid, alg: 'RS256' },
+      ],
+    })
+    expect(await metadata()).toMatchObject(legacy)
+    rsa.status = 'id_token_active'
+    expect(await metadata()).toMatchObject({
+      id_token_signing_alg_values_supported: ['ES256', 'RS256'],
+    })
+    expect(await jwks()).toEqual(staged)
+    rsa.status = 'retiring'
+    expect(await metadata()).toMatchObject(legacy)
+    expect(await jwks()).toEqual(staged)
+    ctx.signingKeys.keys = [es]
+    expect(await jwks()).toEqual(original)
+  })
+
+  it('does not advertise an ambiguous key or one with inconsistent JOSE metadata', async () => {
+    const { ctx } = await buildTestTenant('id_token_active')
+    const [es, rsa] = ctx.signingKeys.keys
+    if (!es || !rsa) throw new Error('Expected a dual key fixture')
+    const app = makeApp(ctx, registerDiscoveryRoutes)
+    const env = makeEnv({ CACHE: makeFakeKv() })
+    const expectOnlyDefault = async () => {
+      const res = await app.request(ctx.issuer + '/.well-known/openid-configuration', {}, env)
+      expect(await res.json()).toMatchObject({ id_token_signing_alg_values_supported: ['ES256'] })
+    }
+    ctx.signingKeys.keys = [es, rsa, rsa]
+    await expectOnlyDefault()
+    for (const change of [
+      { alg: 'PS256' },
+      { kty: 'EC' },
+      { kid: 'unrelated' },
+      { use: 'enc' },
+      { key_ops: ['sign'] },
+    ]) {
+      ctx.signingKeys.keys = [es, { ...rsa, publicKeyJwk: { ...rsa.publicKeyJwk, ...change } }]
+      await expectOnlyDefault()
+    }
+    ctx.signingKeys.keys = [
+      es,
+      { ...rsa, encryptedPrivateKey: { ...rsa.encryptedPrivateKey, kid: es.kid } },
+    ]
+    await expectOnlyDefault()
+  })
+
   it('输出 active kid 公钥(use=sig, alg=ES256, 不含私钥参数)', async () => {
     const { ctx } = await buildTestTenant()
     const env = makeEnv({ CACHE: makeFakeKv() })

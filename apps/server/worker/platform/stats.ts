@@ -5,7 +5,7 @@
 
 import { schema } from '@xid-kit/db'
 import type { PlatformStats } from '@xid-kit/types'
-import { and, asc, count, desc, eq, isNull, like, lt, lte, ne, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNull, like, lt, lte, ne, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { LOGIN_STATS_WINDOW_MS, loginOutcomeFilters, loginSuccessRate } from '../lib/login-audit'
@@ -197,7 +197,7 @@ async function signingKeyAttention(db: Db, now: Date): Promise<PlatformAttention
     .from(schema.instanceSigningKeys)
     .where(
       and(
-        eq(schema.instanceSigningKeys.status, 'next'),
+        inArray(schema.instanceSigningKeys.status, ['next', 'id_token_next']),
         lte(schema.instanceSigningKeys.createdAt, readyBefore),
       ),
     )

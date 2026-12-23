@@ -104,8 +104,19 @@ is missing.
 
 MUST contain iss, sub, aud, exp, and iat; conditionally contains auth_time (triggered by max_age),
 nonce, acr, amr, at_hash, and c_hash. `amr` is `phr` for passkey sign-in and `otp` for OTP. Signing
-defaults to ES256 (RS256 and PS256 are also supported for compatibility). JWE encryption is an
-advanced option (RSA-OAEP + A256GCM).
+defaults to ES256. Each application can set `id_token_signed_alg` to ES256 or RS256. Use the
+exact active instance key for that algorithm in every ID token, including hybrid, exchange and
+refresh. Fail closed if it is unavailable. Access tokens, signed UserInfo, JARM and session tokens
+continue to use the default signer.
+
+An instance manager with step-up can publish an encrypted RS256 key alongside ES256. Publish
+both public keys in JWKS, wait one cache lifetime, then activate explicitly. Rotate within the
+same algorithm and retain old verification keys until outstanding tokens expire. Discovery lists
+only usable ID token algorithms. See [deployment](../deployment.md#id-token-signing) for rollout.
+
+`id_token_include_preferred_username` defaults to false. When enabled and the effective grant
+includes `openid profile`, read the active, undeleted user's username in the current tenant.
+Omit an absent username. Keep `sub` equal to the user ID. This setting accepts no claim maps.
 
 XID currently maps authentication only to the private `urn:xid:aal1` and `urn:xid:aal2` ACR values.
 It does not issue or advertise `urn:xid:aal3`: the available WebAuthn signals do not prove the

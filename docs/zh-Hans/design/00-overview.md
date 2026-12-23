@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/00-overview.md source-commit=working-tree source-blob=1504f6b4c530388f86beafae24b191e2824ff8fc -->
+<!-- xid-translation source=docs/design/00-overview.md source-commit=working-tree source-blob=667eb6f222caaf88709cd4ad80b896231a210755 -->
 
 > Translation of `docs/design/00-overview.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/00-overview.md`](../../design/00-overview.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -257,8 +257,8 @@ POST /v1/organizations/:orgId/custom-hostnames
 
 托管默认 issuer 使用 instance 独立密钥,与 ZITADEL 的 instance issuer 模型对齐。Cloudflare 无 HSM/KMS,用软件信封加密:account 级主密钥 KEK(AES-256-GCM)存 Workers Secrets,用它包裹 instance 签名私钥;包裹后的密文连同 kid 按 instance 持久化。运行时取出密文用 KEK 解密,以不可导出方式载入内存完成签名,私钥明文只在 isolate 内短暂存在。tenant signing key 只用于早期 per-org issuer 数据迁移和未来显式 custom issuer,不得作为 `xid.dev` 默认签发源。
 
-- 算法 ES256(密钥小、签名快、JWKS 体积小,优于 RS256;但对外仍支持 RS256 兼容老客户端)
-- 每个 instance 多 kid 并存,JWKS 输出所有未过期公钥,四步轮换(加新公钥 -> 等缓存 TTL -> 切签名 -> 旧 token 过期后删旧公钥)
+- 访问令牌和现有应用的 ID 令牌默认继续使用实例的 ES256 密钥。实例管理员激活独立的 RSA 密钥后，应用可显式为 ID 令牌选择 RS256。如果所选算法没有可用的签名密钥，签发将失败。
+- 每个实例可以同时发布多把公钥。先把新公钥加入 JWKS，等待依赖方的缓存到期，再为对应算法激活新密钥。旧公钥至少保留到最长令牌有效期和缓存窗口均已过去。详见[第 07 章](07-platform-operations.md)。
 - 进阶合规(FIPS 140-2 L3)需求出现时接外部 KMS(mTLS 调用),架构预留替换点
 
 ### 7.2 协议层安全(RFC 9700 / OWASP ASVS 10)

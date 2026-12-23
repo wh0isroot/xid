@@ -29,7 +29,12 @@ import { withOrgId } from '../users/UsersList'
 import type { AppRecord } from './app-api'
 import { appKind, useApplication, useDeleteApplication, useProjectNames } from './app-api'
 import { clientSummary, kindLabel, usesSharedSecret } from './app-format'
-import { GrantsSection, RedirectsSection, SignOutSection } from './app-protocol-sections'
+import {
+  GrantsSection,
+  IdTokenSection,
+  RedirectsSection,
+  SignOutSection,
+} from './app-protocol-sections'
 import { CredentialsSection, DetailsSection, SectionShell } from './app-sections'
 import { RotateSecretDialog, SecretRevealDialog } from './SecretDialogs'
 import { sections } from './section-styles'
@@ -135,11 +140,18 @@ export default function ApplicationDetail({ applicationId }: { applicationId: st
   ) {
     projectOptions.push({ id: record.project_id, name: projectName })
   }
+  // Older Core versions do not expose the settings or eligible algorithms.
+  const showIdTokens =
+    kind !== 'machine' &&
+    record.allowed_scopes.includes('openid') &&
+    Boolean(record.id_token_signed_alg && record.id_token_signing_alg_values_supported) &&
+    typeof record.id_token_include_preferred_username === 'boolean'
   const toc = [
     { id: 'details', label: t`Details` },
     { id: 'credentials', label: t`Credentials` },
     ...(kind === 'machine' ? [] : [{ id: 'redirects', label: t`Redirect URIs` }]),
     { id: 'grants', label: t`Grants and tokens` },
+    ...(showIdTokens ? [{ id: 'id-tokens', label: t`ID tokens` }] : []),
     ...(kind === 'machine' ? [] : [{ id: 'sign-out', label: t`Sign-out` }]),
     { id: 'danger', label: t`Danger zone` },
   ]
@@ -222,6 +234,9 @@ export default function ApplicationDetail({ applicationId }: { applicationId: st
             <RedirectsSection key={`redirects-${record.updated_at}`} app={record} />
           )}
           <GrantsSection key={`grants-${record.updated_at}`} app={record} />
+          {showIdTokens ? (
+            <IdTokenSection key={`id-tokens-${record.id}-${record.updated_at}`} app={record} />
+          ) : null}
           {kind === 'machine' ? null : (
             <SignOutSection key={`signout-${record.updated_at}`} app={record} />
           )}

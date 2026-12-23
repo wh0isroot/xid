@@ -7,9 +7,14 @@ import {
   issueRefreshFamily,
   leftHalfHash,
   signAccessTokenClaims,
-  signClaims,
+  signIdTokenClaims,
 } from '@xid-kit/protocol'
-import type { AccessTokenOptions, IssuedRefreshToken, RefreshTokenRecord } from '@xid-kit/protocol'
+import type {
+  AccessTokenOptions,
+  AuthSubject,
+  IssuedRefreshToken,
+  RefreshTokenRecord,
+} from '@xid-kit/protocol'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { and, eq, gt, isNull, or } from 'drizzle-orm'
 import type { ActClaim, AmrValue, AuthorizationDetails, Result, XidError } from '@xid-kit/types'
@@ -20,7 +25,7 @@ import type { XidHonoEnv } from '../lib/types'
 import { logWorkerError } from '../lib/safe-log'
 import { buildRbacClaims } from '../rbac'
 import type { GrantContext } from '../rbac'
-import { isGrantEffective, refreshTtlSecOf, resolveAccessTtlSec } from './shared'
+import { isGrantEffective, loadIdTokenSigner, refreshTtlSecOf, resolveAccessTtlSec } from './shared'
 import type { ActiveSigner, ClientRow } from './shared'
 
 // grant 间共享的 token 上下文(prelude 在 token.ts 装配后传入)。
@@ -66,9 +71,9 @@ export function accessTtl(tc: TokenContext): number {
 }
 
 export async function assertActiveTokenUser(
-  tc: TokenContext,
+  tc: Pick<TokenContext, 'c' | 'client'>,
   userId: string,
-): Promise<Result<true, XidError>> {
+): Promise<Result<AuthSubject, XidError>> {
   const db = createTenantDb(tc.c.env.DB, tc.c.get('tenant'))
   const user = await db.users.findOne(
     and(
@@ -78,7 +83,28 @@ export async function assertActiveTokenUser(
     ),
   )
   if (!user) return fail('invalid_grant', 'user revoked or not found')
-  return { ok: true, value: true }
+  const subject: AuthSubject = { userId: user.id }
+  if (
+    tc.client.idTokenIncludePreferredUsername === true &&
+    tc.client.allowedScopes.includes('openid') &&
+    tc.client.allowedScopes.includes('profile') &&
+    user.username
+  ) {
+    subject.preferredUsername = user.username
+  }
+  return { ok: true, value: subject }
+}
+
+// Resolve before consuming a code or rotating a refresh token. OAuth-only grants
+// do not depend on a client's optional ID token signer.
+export async function prepareIdTokenSigner(
+  tc: TokenContext,
+  scope: string,
+): Promise<Result<ActiveSigner | null, XidError>> {
+  if (!scope.split(' ').includes('openid')) return { ok: true, value: null }
+  const signer = await loadIdTokenSigner(tc.c, tc.client, tc.signer)
+  if (!signer) return fail('server_error', 'ID token signing unavailable', 500)
+  return { ok: true, value: signer }
 }
 
 // audience(RFC8707 resource)白名单校验:resource 必须是已注册 ResourceServer.audience。
@@ -346,7 +372,7 @@ export async function issueUserAccessTokenWithMetadata(
     authorizationDetails?: readonly AuthorizationDetails[] | null
   },
   rbac: RbacInjectInput,
-): Promise<Result<IssuedAccessToken, XidError>> {
+): Promise<Result<IssuedAccessToken & { idTokenSubject: AuthSubject }, XidError>> {
   const activeUser = await assertActiveTokenUser(tc, input.userId)
   if (!activeUser.ok) return activeUser
   const ctx = tc.c.get('tenant')
@@ -394,7 +420,7 @@ export async function issueUserAccessTokenWithMetadata(
     ...input,
     extraClaims: claimsResult.value,
   })
-  return { ok: true, value: issued }
+  return { ok: true, value: { ...issued, idTokenSubject: activeUser.value } }
 }
 
 // 每个可被 replay 连锁撤销的 access JWT 均记录 jti,不保存 token 明文。
@@ -444,7 +470,8 @@ export async function persistAccessTokenIssuance(
 export async function issueIdToken(
   tc: TokenContext,
   input: {
-    userId: string
+    subject: AuthSubject
+    signer: ActiveSigner
     scope: string
     nonce: string | null
     authTime: number | null
@@ -461,7 +488,7 @@ export async function issueIdToken(
   const acr = normalizeIssuedAcr(input.acr)
   const claims = buildIdTokenClaims({
     ctx,
-    subject: { userId: input.userId },
+    subject: input.subject,
     clientId: tc.clientId,
     authContext: {
       ...(input.nonce !== null ? { nonce: input.nonce } : {}),
@@ -476,7 +503,7 @@ export async function issueIdToken(
     atHash,
     ...(input.act ? { act: input.act } : {}),
   })
-  return signClaims(ctx, tc.signer.privateKey, claims)
+  return signIdTokenClaims(ctx, input.signer, claims)
 }
 
 // 写 refresh token 记录到 D1(明文不入库,只存 token_hash)。

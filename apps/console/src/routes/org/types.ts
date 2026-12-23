@@ -1,5 +1,6 @@
 import type {
   ApiKeyEnvironment,
+  IdTokenSigningAlg,
   OrgBranding as SharedOrgBranding,
   OrganizationMembershipRole,
   TenantManagerRole as SharedTenantManagerRole,
@@ -500,7 +501,9 @@ export type OAuthApplication = {
   dpop_bound_access_tokens?: boolean
   access_token_format?: string
   access_token_ttl_sec?: number | null
-  id_token_signed_alg?: string
+  id_token_signed_alg?: IdTokenSigningAlg
+  id_token_include_preferred_username?: boolean
+  id_token_signing_alg_values_supported?: readonly IdTokenSigningAlg[]
   first_party?: boolean
   status: string
   created_at: string

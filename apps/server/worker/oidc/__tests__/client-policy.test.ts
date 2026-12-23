@@ -30,6 +30,7 @@ function makeClient(overrides: Partial<ClientRow> = {}): ClientRow {
     accessTokenFormat: 'jwt',
     accessTokenTtlSec: 3600,
     idTokenSignedAlg: 'ES256',
+    idTokenIncludePreferredUsername: false,
     firstParty: false,
     requireOrgContext: false,
     customClaimsConfig: {},

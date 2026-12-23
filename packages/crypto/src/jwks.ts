@@ -17,13 +17,27 @@ export async function exportPublicJwk(
   kid: string,
   alg: SigningAlg,
 ): Promise<PublicJwk> {
+  if (publicKey.type !== 'public') throw new Error('A public verification key is required')
   // workers-types exportKey 返回联合类型,按 jwk format 断言。
   const jwk = (await crypto.subtle.exportKey('jwk', publicKey)) as JsonWebKey
   return { ...jwk, kid, use: 'sig', alg }
 }
 
 function materialToJwk(material: SigningKeyMaterial): PublicJwk {
-  return { ...material.publicKeyJwk, kid: material.kid, use: 'sig', alg: material.alg }
+  // Project public coordinates explicitly. Never forward arbitrary stored JWK fields.
+  const { kid, alg, publicKeyJwk: jwk } = material
+  const publicFields =
+    alg === 'ES256'
+      ? { kty: 'EC', crv: jwk.crv, x: jwk.x, y: jwk.y }
+      : { kty: 'RSA', n: jwk.n, e: jwk.e }
+  return {
+    ...publicFields,
+    ...(typeof jwk.ext === 'boolean' ? { ext: jwk.ext } : {}),
+    ...(jwk.key_ops?.includes('verify') ? { key_ops: ['verify'] } : {}),
+    kid,
+    use: 'sig',
+    alg,
+  }
 }
 
 // retiring 公钥保留到旧 token 过期后再由 planRotation retire_old 删除。
