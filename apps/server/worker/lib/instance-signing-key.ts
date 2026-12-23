@@ -5,7 +5,7 @@ import {
   loadSigningKey,
 } from '@xid-kit/crypto'
 import { isIdTokenKeyMaterial } from '@xid-kit/protocol'
-import type { SigningAlg, TenantContext } from '@xid-kit/types'
+import type { SigningAlg, SigningKeyMaterial, TenantContext } from '@xid-kit/types'
 import { decodeKek } from '../oidc/shared'
 import { createPersistedId } from './persisted-id'
 
@@ -14,8 +14,26 @@ export function newSigningKid(): string {
   return `key_${crypto.randomUUID()}`
 }
 
-// Prove possession with a local random challenge before replacing the live
-// RSA key. No token, challenge or signature leaves this Worker.
+// Prove that the selected private key matches the instance's published RSA key.
+// No token, challenge or signature leaves this Worker.
+export async function matchesInstanceRsaKey(
+  material: SigningKeyMaterial,
+  privateKey: CryptoKey,
+): Promise<boolean> {
+  if (material.alg !== 'RS256' || !isIdTokenKeyMaterial(material)) return false
+  const [jwk] = buildJwks([material]).keys
+  if (!jwk) return false
+  try {
+    const publicKey = await importJwkForVerify(jwk)
+    const challenge = crypto.getRandomValues(new Uint8Array(32))
+    const algorithm = 'RSASSA-PKCS1-v1_5'
+    const signature = await crypto.subtle.sign(algorithm, privateKey, challenge)
+    return await crypto.subtle.verify(algorithm, publicKey, signature, challenge)
+  } catch {
+    return false
+  }
+}
+
 export async function canActivateIdTokenKey(
   ctx: TenantContext,
   kid: string,
@@ -24,17 +42,11 @@ export async function canActivateIdTokenKey(
   const material = ctx.signingKeys.keys.find(
     (key) => key.status === 'id_token_next' && key.kid === kid && key.alg === 'RS256',
   )
-  if (!material || !isIdTokenKeyMaterial(material)) return false
-  const [jwk] = buildJwks([material]).keys
-  if (!jwk) return false
+  if (!material) return false
   const kekRaw = decodeKek(env.KEK)
   try {
     const privateKey = await loadSigningKey(material.encryptedPrivateKey, kekRaw)
-    const publicKey = await importJwkForVerify(jwk)
-    const challenge = crypto.getRandomValues(new Uint8Array(32))
-    const algorithm = 'RSASSA-PKCS1-v1_5'
-    const signature = await crypto.subtle.sign(algorithm, privateKey, challenge)
-    return await crypto.subtle.verify(algorithm, publicKey, signature, challenge)
+    return await matchesInstanceRsaKey(material, privateKey)
   } catch {
     return false
   } finally {

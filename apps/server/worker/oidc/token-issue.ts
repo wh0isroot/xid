@@ -25,7 +25,13 @@ import type { XidHonoEnv } from '../lib/types'
 import { logWorkerError } from '../lib/safe-log'
 import { buildRbacClaims } from '../rbac'
 import type { GrantContext } from '../rbac'
-import { isGrantEffective, loadIdTokenSigner, refreshTtlSecOf, resolveAccessTtlSec } from './shared'
+import {
+  idTokenError,
+  isGrantEffective,
+  loadIdTokenSigner,
+  refreshTtlSecOf,
+  resolveAccessTtlSec,
+} from './shared'
 import type { ActiveSigner, ClientRow } from './shared'
 
 // grant 间共享的 token 上下文(prelude 在 token.ts 装配后传入)。
@@ -103,7 +109,7 @@ export async function prepareIdTokenSigner(
 ): Promise<Result<ActiveSigner | null, XidError>> {
   if (!scope.split(' ').includes('openid')) return { ok: true, value: null }
   const signer = await loadIdTokenSigner(tc.c, tc.client, tc.signer)
-  if (!signer) return fail('server_error', 'ID token signing unavailable', 500)
+  if (!signer) return { ok: false, error: await idTokenError(tc.c, 'server_error') }
   return { ok: true, value: signer }
 }
 

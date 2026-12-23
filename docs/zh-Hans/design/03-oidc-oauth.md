@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/03-oidc-oauth.md source-commit=5d55b0c source-blob=e3497a249d35b4497cc552513d947540bd130bac -->
+<!-- xid-translation source=docs/design/03-oidc-oauth.md source-commit=5d55b0c source-blob=d9d293d9382e003f116aa2b0c6faf55f0e6d9090 -->
 
 > Translation of `docs/design/03-oidc-oauth.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/03-oidc-oauth.md`](../../design/03-oidc-oauth.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -80,7 +80,7 @@ PKCE downgrade 防护:若客户端注册过 code_challenge,后续每次 authoriz
 
 必含 iss/sub/aud/exp/iat;条件含 auth_time(max_age 触发)/nonce/acr/amr/at_hash/c_hash。amr passkey 登录 = phr,OTP = otp。签名默认 ES256。每个应用可将 `id_token_signed_alg` 设为 ES256 或 RS256。
 所有 ID Token（含混合流程、兑换和刷新）只使用匹配算法的活动实例密钥，缺失时拒绝签发。
-Access Token、签名 UserInfo、JARM 和会话令牌继续使用默认密钥。
+Access Token、签名 UserInfo、JARM 和会话令牌继续使用默认密钥。混合流程的用户和签名密钥错误使用当前请求语言的现有错误提示。翻译不符合 RFC 6749 的 NQSCHAR 语法时省略可选的 `error_description`，保留错误码与 state。
 
 实例管理员通过二次验证后可在 ES256 之外发布加密的 RS256 密钥。两把公钥同时进入 JWKS，
 等待一个缓存周期后再显式激活。同算法内轮换，保留旧公钥直到已签令牌过期。
@@ -249,7 +249,7 @@ logout_token 恒含 sid(另含 sub),签名用与 ID token 相同密钥。ID toke
    - `pending`(用户未在 verification 页批准)-> `400 authorization_pending`。
    - `denied`(用户拒绝)-> `400 access_denied`。
    - `expired`(`now > expires_at`,默认 600s)-> `400 expired_token`。
-   - `approved` -> 进入签发,消费 device_code(一次性)。
+   - `approved` -> 进入签发，消费一次性 device_code。Worker 在消费授权前将签名器可用性告知存储对象。若存储的授权包含 `openid` 但没有可用的 ID 令牌签名器，保留两项索引供后续轮询，沿用原有限速和过期时间。纯 OAuth 授权不依赖该签名器。
 4. **签发**:同 9.1 第 8 步,scope 来自用户在 verification 页确认的集合。device flow public client 强制无 client_secret。
 5. **响应**:`200`,字段组合同 authorization_code。
 

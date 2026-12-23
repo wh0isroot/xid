@@ -107,7 +107,9 @@ nonce, acr, amr, at_hash, and c_hash. `amr` is `phr` for passkey sign-in and `ot
 defaults to ES256. Each application can set `id_token_signed_alg` to ES256 or RS256. Use the
 exact active instance key for that algorithm in every ID token, including hybrid, exchange and
 refresh. Fail closed if it is unavailable. Access tokens, signed UserInfo, JARM and session tokens
-continue to use the default signer.
+continue to use the default signer. For hybrid user and signer failures, render the existing
+request-local error message. Omit the optional `error_description` if the translation cannot be
+represented by RFC 6749's NQSCHAR grammar. Preserve the error code and state.
 
 An instance manager with step-up can publish an encrypted RS256 key alongside ES256. Publish
 both public keys in JWKS, wait one cache lifetime, then activate explicitly. Rotate within the
@@ -403,7 +405,10 @@ Input: `grant_type=urn:ietf:params:oauth:grant-type:device_code`, `device_code` 
      `400 authorization_pending`.
    - `denied` (the user declined) returns `400 access_denied`.
    - `expired` (`now > expires_at`, 600 seconds by default) returns `400 expired_token`.
-   - `approved` proceeds to issuance and consumes the device_code (single use).
+   - `approved` proceeds to issuance and consumes the device_code (single use). The Worker reports
+     signer availability to the store before it consumes the approval. When the stored grant
+     contains `openid` and its ID token signer is unavailable, retain both indexes for a later
+     poll, subject to the existing rate limit and expiry. OAuth-only grants remain independent.
 4. **Issuance**: same as step 8 of 9.1, with the scope taken from the set the user confirmed on the
    verification page. Device flow public clients MUST NOT have a client_secret.
 5. **Response**: `200`, with the same field combination as authorization_code.

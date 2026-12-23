@@ -8,7 +8,13 @@ import { createTenantDb, schema } from '@xid-kit/db'
 import { idTokenSigningKey } from '@xid-kit/protocol'
 import { AppError } from '../lib/errors'
 import { DEFAULT_TOKEN_POLICY } from '@xid-kit/types'
-import type { SigningAlg, SigningKeyMaterial, TenantContext, TokenPolicy } from '@xid-kit/types'
+import type {
+  SigningAlg,
+  SigningKeyMaterial,
+  TenantContext,
+  TokenPolicy,
+  XidError,
+} from '@xid-kit/types'
 import { and, eq } from 'drizzle-orm'
 import type { Context } from 'hono'
 import type { BaseIssue } from 'valibot'
@@ -123,6 +129,21 @@ export async function loadActiveSigner(ctx: TenantContext, kekB64: string): Prom
   return loadSigner(material, kekB64)
 }
 
+// RFC 6749 §§4.1.2.1, 5.2: the optional error_description is NQSCHAR.
+// Never send a user's identity or a signer detail in a redirect or token error.
+export async function idTokenError(
+  c: Context<XidHonoEnv>,
+  code: 'access_denied' | 'server_error',
+): Promise<XidError> {
+  const i18n = c.get('i18n')
+  const text = i18n ? i18n._((await import('@xid-kit/i18n')).errorMessages[code]) : undefined
+  return {
+    code,
+    httpStatus: code === 'access_denied' ? 403 : 500,
+    message: text && /^[\x20-\x21\x23-\x5b\x5d-\x7e]+$/u.test(text) ? text : '',
+  }
+}
+
 // The registered application is the only source of the ID token algorithm.
 // A client JWKS authenticates requests and is never an issuer signing source.
 export async function loadIdTokenSigner(
@@ -174,7 +195,8 @@ export type OAuthErrorInput = {
 
 // 构造 OAuth 错误 JSON(token/par/device 端点用),统一 no-store。
 export function oauthError(c: Context<XidHonoEnv>, input: OAuthErrorInput): Response {
-  const body: OAuthErrorBody = { error: input.error, error_description: input.description }
+  const body: OAuthErrorBody = { error: input.error }
+  if (input.description) body.error_description = input.description
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     'cache-control': 'no-store',

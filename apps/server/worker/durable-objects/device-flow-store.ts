@@ -50,6 +50,8 @@ type PollBody = {
   deviceCode: string
   // token 端点已认证的 client_id;校验与 device_code 绑定的 client 一致(防 client 混淆 / device-code 劫持)。
   clientId: string
+  // Set by the token endpoint, never by the device. Older callers omit it.
+  idTokenReady?: boolean
 }
 
 type LookupBody = {
@@ -192,6 +194,12 @@ export class DeviceFlowStore {
       await this.state.storage.delete(body.deviceCode)
       await this.state.storage.delete(USER_CODE_PREFIX + entry.userCode.toUpperCase())
       return jsonError(400, 'access_denied', 'User denied the authorization request')
+    }
+
+    // Only the store knows the granted scopes. Preserve both indexes and
+    // the polling interval across a recoverable ID signer outage.
+    if (body.idTokenReady === false && entry.scopes.includes('openid')) {
+      return Response.json({ error: 'server_error' }, { status: 503 })
     }
 
     // approved:返回授权结果,清理(token 端点凭此颁发 token 后不再 poll)
@@ -398,7 +406,11 @@ function isCreateBody(v: unknown): v is CreateBody {
 function isPollBody(v: unknown): v is PollBody {
   if (typeof v !== 'object' || v === null) return false
   const o = v as Record<string, unknown>
-  return typeof o['deviceCode'] === 'string' && typeof o['clientId'] === 'string'
+  return (
+    typeof o['deviceCode'] === 'string' &&
+    typeof o['clientId'] === 'string' &&
+    (o['idTokenReady'] === undefined || typeof o['idTokenReady'] === 'boolean')
+  )
 }
 
 function isLookupBody(v: unknown): v is LookupBody {

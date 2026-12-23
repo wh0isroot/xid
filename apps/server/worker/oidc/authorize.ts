@@ -19,7 +19,13 @@ import type { Context, Hono } from 'hono'
 import * as v from 'valibot'
 import type { SessionData, XidHonoEnv } from '../lib/types'
 import { clientRequiresBba, clientRequiresFapi } from './client-policy'
-import { findClient, loadActiveSigner, loadIdTokenSigner, resolveAccessTtlSec } from './shared'
+import {
+  findClient,
+  idTokenError,
+  loadActiveSigner,
+  loadIdTokenSigner,
+  resolveAccessTtlSec,
+} from './shared'
 import { assertActiveTokenUser } from './token-issue'
 import type { ClientRow } from './shared'
 import {
@@ -333,14 +339,14 @@ async function issueHybridIdToken(
   if (!user.ok) {
     return {
       ok: false,
-      error: { code: 'access_denied', message: 'Access denied', httpStatus: 403 },
+      error: await idTokenError(c, 'access_denied'),
     }
   }
   const signer = await loadIdTokenSigner(c, input.client)
   if (!signer) {
     return {
       ok: false,
-      error: { code: 'server_error', message: 'ID token signing unavailable', httpStatus: 500 },
+      error: await idTokenError(c, 'server_error'),
     }
   }
   const cHash = await leftHalfHash(input.code)
@@ -408,7 +414,7 @@ async function emitRedirectError(
   const mode = resolveResponseMode(input.responseMode, input.req.responseType)
   const out: RawParams = {
     error: input.error,
-    error_description: input.description,
+    ...(input.description ? { error_description: input.description } : {}),
     iss: ctx.issuer,
   }
   const state = 'state' in input ? input.state : input.req.state

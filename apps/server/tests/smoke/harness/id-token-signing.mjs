@@ -64,7 +64,7 @@ function manage(request, cookie) {
     )
 }
 
-async function authorize(test, hybrid) {
+async function authorize(test, hybrid, expectedFailure) {
   const { client, request, api, cookie, issuer } = test
   const verifier = randomBytes(40).toString('base64url')
   const nonce = randomUUID()
@@ -80,7 +80,11 @@ async function authorize(test, hybrid) {
     code_challenge_method: 'S256',
     code_challenge: digest(verifier).toString('base64url'),
   })
-  const redirect = (path) => request(path, { headers: { cookie } }, 302)
+  const redirect = (path) => {
+    const url = new URL(path, issuer)
+    if (expectedFailure) url.searchParams.set('locale', expectedFailure.locale)
+    return request(url, { headers: { cookie } }, 302)
+  }
   let target = await redirect(`/authorize?${params}`)
   if (target.origin === issuer && target.pathname === '/consent') {
     const promptId =
@@ -94,6 +98,14 @@ async function authorize(test, hybrid) {
   const result = hybrid ? new URLSearchParams(target.hash.slice(1)) : target.searchParams
   assert.equal(result.get('state'), state)
   assert.equal(result.get('iss'), issuer)
+  if (expectedFailure) {
+    assert.equal(result.get('error'), 'server_error')
+    assert.equal(result.get('error_description'), expectedFailure.description)
+    for (const field of ['code', 'id_token', 'access_token', 'preferred_username']) {
+      assert.ok(!result.has(field))
+    }
+    return
+  }
   const code = result.get('code')
   assert.ok(code)
   if (hybrid) {
@@ -254,6 +266,22 @@ export async function verifyIdTokenSigning({ baseUrl, cookie, stepUpCookie, fixt
   }
   const issued = await exchange(dual, true)
   assert.ok(issued.refresh_token)
+  // Simulate an outage of this disposable fixture's RSA slot only. The normal
+  // activation route verifies the same key before the next refresh.
+  assert.match(rsa.kid, /^key_[a-f0-9-]+$/u)
+  await d1(
+    `UPDATE instance_signing_keys SET status = 'id_token_next', activated_at = NULL
+      WHERE kid = '${rsa.kid}' AND status = 'id_token_active' AND alg = 'RS256'`,
+    'simulate unavailable fixture ID token signer',
+  )
+  for (const [locale, description] of [
+    ['en', 'An unexpected server error occurred. Try again.'],
+    ['de', 'Ein unerwarteter Serverfehler ist aufgetreten. Versuchen Sie es erneut.'],
+    ['zh-Hans', null],
+  ]) {
+    await authorize(dual, true, { locale, description })
+  }
+  await api(rsa.path, 'POST', {})
   const rotated = await tokens(dual, {
     grant_type: 'refresh_token',
     refresh_token: issued.refresh_token,

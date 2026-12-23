@@ -1,6 +1,6 @@
 // /authorize 续跑:consent 决定回到 /authorize 由唯一的 emitCode 签发;max_age 超龄重新认证不循环。
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { leftHalfHash } from '@xid-kit/protocol'
 import { exportPublicJwk, importJwkForVerify, signJwt, verifyJwt } from '@xid-kit/crypto'
 import type { TenantContext } from '@xid-kit/types'
@@ -8,6 +8,7 @@ import type { Hono } from 'hono'
 import { issueStepUpToken } from '../../auth/mfa'
 import { handleConsent } from '../../me-auth/consent'
 import type { SessionData, XidHonoEnv } from '../../lib/types'
+import { i18nMiddleware } from '../../middleware/i18n'
 import { registerAuthorizeRoutes } from '../authorize'
 import {
   buildTestTenant,
@@ -18,6 +19,23 @@ import {
   type D1Capture,
   type TableSet,
 } from './helpers'
+
+// The Node test project does not run Lingui's macro transform. Recover the
+// two descriptor IDs from the compiled source catalog and use real translations.
+vi.mock('@xid-kit/i18n', async () => {
+  const { messages } = await import('@xid-kit/i18n/locales/en/messages.mjs')
+  function descriptor(source: string) {
+    const id = Object.keys(messages).find((key) => String(messages[key]) === source)
+    if (!id) throw new Error('Missing source error descriptor')
+    return { id }
+  }
+  return {
+    errorMessages: {
+      server_error: descriptor('An unexpected server error occurred. Try again.'),
+      access_denied: descriptor('Access was denied.'),
+    },
+  }
+})
 
 const CLIENT_ID = 'cli_third'
 const PEPPER_RAW = 'YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY3OA'
@@ -87,6 +105,7 @@ function authorizeUrl(params: Record<string, string>): string {
 }
 
 function registerWithConsent(app: Hono<XidHonoEnv>): void {
+  app.use('*', i18nMiddleware)
   registerAuthorizeRoutes(app)
   app.post('/auth/consent', handleConsent)
 }
@@ -141,13 +160,18 @@ async function consentRoundTrip(
   h: Harness,
   params: Record<string, string>,
   approved: boolean,
+  locale = 'en',
 ): Promise<Response> {
   const app = h.appFor(session())
   const first = await app.request(authorizeUrl(params), {}, h.env)
   expect(new URL(first.headers.get('location') ?? '').pathname).toBe('/consent')
   const redirectUrl = await decide(h, promptIdFrom(first), approved)
   expect(redirectUrl.startsWith('/authorize?authz_request_id=')).toBe(true)
-  return app.request(`https://acme.xid.dev${redirectUrl}`, {}, h.env)
+  return app.request(
+    `https://acme.xid.dev${redirectUrl}`,
+    { headers: { 'accept-language': locale } },
+    h.env,
+  )
 }
 
 describe('/authorize consent continuation', () => {
@@ -252,24 +276,34 @@ describe('/authorize consent continuation', () => {
     })
   })
 
-  it('does not create a hybrid authorization code without the configured signer', async () => {
-    const h = await harness({
-      applications: [thirdPartyApp({ id_token_signed_alg: 'RS256' })],
-      users: [{ id: 'u_1', tenant_id: 't_1', status: 'active', deleted_at: null }],
-    })
-    const response = await consentRoundTrip(
-      h,
-      { ...PARAMS, response_type: 'code id_token', nonce: 'hybrid' },
-      true,
-    )
-    const fragment = new URLSearchParams(
-      new URL(response.headers.get('location') ?? '').hash.slice(1),
-    )
-    expect(fragment.get('error')).toBe('server_error')
-    expect(fragment.has('code')).toBe(false)
-    expect(fragment.has('id_token')).toBe(false)
-    expect(h.capture.inserts.some((item) => item.table === 'authorization_codes')).toBe(false)
-  })
+  it.each([
+    ['en', 'An unexpected server error occurred. Try again.'],
+    ['de', 'Ein unerwarteter Serverfehler ist aufgetreten. Versuchen Sie es erneut.'],
+    ['zh-Hans', null],
+  ] as const)(
+    'uses only a safe %s hybrid error when the signer is unavailable',
+    async (locale, description) => {
+      const h = await harness({
+        applications: [thirdPartyApp({ id_token_signed_alg: 'RS256' })],
+        users: [{ id: 'u_1', tenant_id: 't_1', status: 'active', deleted_at: null }],
+      })
+      const response = await consentRoundTrip(
+        h,
+        { ...PARAMS, response_type: 'code id_token', nonce: 'hybrid' },
+        true,
+        locale,
+      )
+      const fragment = new URLSearchParams(
+        new URL(response.headers.get('location') ?? '').hash.slice(1),
+      )
+      expect(fragment.get('error')).toBe('server_error')
+      expect(fragment.get('error_description')).toBe(description)
+      expect(fragment.get('state')).toBe(PARAMS.state)
+      expect(fragment.has('code')).toBe(false)
+      expect(fragment.has('id_token')).toBe(false)
+      expect(h.capture.inserts.some((item) => item.table === 'authorization_codes')).toBe(false)
+    },
+  )
 
   it.each([
     ['missing', []],
@@ -285,11 +319,13 @@ describe('/authorize consent continuation', () => {
       h,
       { ...PARAMS, response_type: 'code id_token', nonce: 'hybrid' },
       true,
+      'de',
     )
     const fragment = new URLSearchParams(
       new URL(response.headers.get('location') ?? '').hash.slice(1),
     )
     expect(fragment.get('error')).toBe('access_denied')
+    expect(fragment.get('error_description')).toBe('Der Zugriff wurde verweigert.')
     expect(fragment.get('state')).toBe(PARAMS.state)
     expect(fragment.has('id_token')).toBe(false)
     expect(fragment.has('code')).toBe(false)

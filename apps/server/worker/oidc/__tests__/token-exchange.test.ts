@@ -1,4 +1,6 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+import { DeviceFlowStore } from '../../durable-objects/device-flow-store'
+import { MockDurableObjectState } from '../../durable-objects/__tests__/mock-do-state'
 import {
   buildAccessTokenClaims,
   buildIdTokenClaims,
@@ -97,7 +99,122 @@ async function mintSubjectAccessToken(
   return signAccessTokenClaims(ctx, key, claims)
 }
 
+async function approvedDeviceFixture(tenant: TestTenant, scopes: string[]) {
+  const state = new MockDurableObjectState()
+  const store = new DeviceFlowStore(state as unknown as DurableObjectState)
+  const post = (path: string, body: unknown) =>
+    store.fetch(
+      new Request('https://device-flow' + path, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    )
+  const deviceCode = crypto.randomUUID()
+  const userCode = 'ABCD-1234'
+  const create = await post('/create', {
+    deviceCode,
+    userCode,
+    clientId: CLIENT_ID,
+    tenantId: tenant.ctx.tenantId,
+    scopes,
+    interval: 5,
+    expiresAt: Date.now() + 600_000,
+  })
+  expect(create.status).toBe(200)
+  expect((await post('/authorize', { userCode, userId: USER_ID })).status).toBe(200)
+  // The form cannot narrow the stored grant or claim a signer is available.
+  const tc = await makeGrantContext(
+    { form: { device_code: deviceCode, scope: 'profile', idTokenReady: 'true' } },
+    tenant,
+  )
+  tc.c.env.DEVICE_FLOW = makeFakeDoNs(post)
+  tc.client.idTokenSignedAlg = 'RS256'
+  tc.client.idTokenIncludePreferredUsername = true
+  const username = `fixture-${crypto.randomUUID()}`
+  tc.c.env.DB = makeFakeD1({ users: [{ ...activeUserRow(), username }] })
+  return { tc, state, deviceCode, userIndex: 'uc:' + userCode, username }
+}
+
 describe('grantDeviceCode', () => {
+  it('keeps an approved OIDC grant across signer outages, then consumes it exactly once', async () => {
+    const tenant = await buildTestTenant('id_token_next')
+    const { tc, state, deviceCode, userIndex, username } = await approvedDeviceFixture(tenant, [
+      'openid',
+      'profile',
+    ])
+    const rsa = tenant.ctx.signingKeys.keys[1]!
+    const other = await buildTestTenant('id_token_active')
+    const originalJwk = rsa.publicKeyJwk
+    const originalKek = tc.c.env.KEK
+    const outage = async () => {
+      expect(await grantDeviceCode(tc)).toMatchObject({
+        ok: false,
+        error: { code: 'server_error', httpStatus: 500 },
+      })
+      expect(await state.storage.get(deviceCode)).toMatchObject({
+        status: 'approved',
+        clientId: CLIENT_ID,
+      })
+      expect(await state.storage.get(userIndex)).toBe(deviceCode)
+    }
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      await outage()
+      expect(await grantDeviceCode(tc)).toMatchObject({ ok: false, error: { code: 'slow_down' } })
+      vi.setSystemTime(Date.now() + 11_000)
+      rsa.status = 'id_token_active'
+      tc.c.env.KEK = other.kekB64
+      await outage()
+      vi.setSystemTime(Date.now() + 11_000)
+      tc.c.env.KEK = originalKek
+      rsa.publicKeyJwk = other.ctx.signingKeys.keys[1]!.publicKeyJwk
+      await outage()
+      vi.setSystemTime(Date.now() + 11_000)
+      rsa.publicKeyJwk = originalJwk
+      const success = await grantDeviceCode(tc)
+      expect(success.ok).toBe(true)
+      if (!success.ok) return
+      const publicKey = await importJwkForVerify({
+        ...originalJwk,
+        alg: rsa.alg,
+        kid: rsa.kid,
+        use: 'sig',
+      })
+      const verified = await verifyJwt(
+        String(success.value['id_token']),
+        { keys: [{ kid: rsa.kid, alg: rsa.alg, publicKey }] },
+        { expectedIssuer: tenant.ctx.issuer, expectedAudience: CLIENT_ID },
+      )
+      expect(verified).toMatchObject({
+        ok: true,
+        value: {
+          header: { kid: rsa.kid, alg: 'RS256' },
+          payload: { sub: USER_ID, preferred_username: username },
+        },
+      })
+      expect(await state.storage.get(deviceCode)).toBeUndefined()
+      expect(await state.storage.get(userIndex)).toBeUndefined()
+      expect(await grantDeviceCode(tc)).toMatchObject({
+        ok: false,
+        error: { code: 'expired_token' },
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('still consumes an OAuth-only device grant when no RSA signer is active', async () => {
+    const { tc } = await approvedDeviceFixture(await buildTestTenant(), ['profile'])
+    tc.form['scope'] = 'openid profile'
+    const issued = await grantDeviceCode(tc)
+    expect(issued).toMatchObject({
+      ok: true,
+      value: { access_token: expect.any(String), scope: 'profile' },
+    })
+    if (issued.ok) expect(issued.value).not.toHaveProperty('id_token')
+    expect(await grantDeviceCode(tc)).toMatchObject({ ok: false, error: { code: 'expired_token' } })
+  })
+
   it('requires device_code parameter', async () => {
     const tc = await makeGrantContext()
     const result = await grantDeviceCode(tc)
