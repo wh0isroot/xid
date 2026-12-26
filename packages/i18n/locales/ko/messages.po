@@ -11917,6 +11917,7 @@ msgstr "속성"
 msgid "Props type"
 msgstr "Props 타입"
 
+#: apps/console/src/routes/org/OrgApiKeys.tsx
 #: apps/server/src/routes/consent/ScopeList.tsx
 msgid "Protected resource"
 msgstr "보호된 리소스"

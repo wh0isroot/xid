@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/06-developer-experience.md source-commit=working-tree source-blob=f2b7a85ef2464f04bbd0931a733367ef3fd2346b -->
+<!-- xid-translation source=docs/design/06-developer-experience.md source-commit=working-tree source-blob=b54883c036b6736b95144d534c179815137ce884 -->
 
 > Translation of `docs/design/06-developer-experience.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/06-developer-experience.md`](../../design/06-developer-experience.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -410,6 +410,16 @@ JWT handoff。Core 浏览器 session 必须先完成一次同源 cookie-to-JWT e
 response 为 `{ data, next_cursor, has_more }`,默认和最大 page size 均为 100。Bulk invitation 通过
 `RATE_LIMITER` 限制为 50/hour。Metadata PATCH 10/10s/user 仍是未实现设计目标,不得对外声称。
 版本化使用 `/v1/` 前缀。
+
+顶层组织管理员或持有 `resource_servers:write` 的租户 API 密钥可向 `/v1/resource-servers`
+发送 `POST`，登记名称、一个精确的公网 HTTPS 受众和 1–64 个互不重复的自定义权限。
+例如 `{"name":"Orders","audience":"https://api.example/orders","scopes":["orders.read"]}`。
+使用规范 URL，禁止携带凭证、通配符、查询串或片段。权限名以 ASCII 字母或数字开头，
+可含点、冒号、下划线及连字符，最多 128 个字符。标准 OIDC 和管理密钥权限为保留值。
+创建成功返回 201 并记录 `resource_server.created`。同租户受众重复返回 409，原记录保持不变。
+管理员或持有 `resource_servers:read` 的密钥可用 `GET ?audience=<经过 URL 编码的受众>` 精确查询，
+未找到返回 404。登记后权限进入租户目录。各客户端仍需显式配置允许的权限，
+资源服务器需校验签名、签发方、受众、租户、客户端及权限。
 
 企业 SSO 写入规则(`/v1/connections` 与 `/v1/organizations/:id/sso-connections`、`/v1/organizations/:id/outbound-saml-apps`):
 

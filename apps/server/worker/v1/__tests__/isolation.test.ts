@@ -14,6 +14,7 @@ import { AUTH_LOGIN_FAILED_EVENT, AUTH_LOGIN_SUCCEEDED_EVENT } from '@xid-kit/ty
 import type { OrganizationMembershipRole, TenantContext } from '@xid-kit/types'
 import type { XidHonoEnv } from '../../lib/types'
 import { registerApplications } from '../applications'
+import { registerResourceServers } from '../resource-servers'
 import { registerConnections } from '../connections'
 import { registerDirectories } from '../directories'
 import { registerWebhooks } from '../webhooks'
@@ -727,6 +728,40 @@ describe('v1 directories 创建:跨租户 org_id 越权拒绝', () => {
     const body = (await res.json()) as Record<string, unknown>
     expect(body['code']).toBe('org_not_found')
   })
+})
+
+it('v1 resource servers isolate identical audiences and reject a key from another tenant', async () => {
+  const { TENANT_A, TENANT_B, makeDb, tenantDb, seedApiKey, envOf } = consoleFixtures
+  const d1 = makeDb()
+  const env = envOf(d1)
+  const key = await seedApiKey(d1, { id: 'ak_resources', scopes: ['resource_servers:*'] })
+  const headers = { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }
+  const resource = {
+    name: 'Orders',
+    audience: 'https://api.example/orders',
+    scopes: ['orders.read'],
+  }
+  const other = tenantDb(d1, TENANT_B)
+  await other.resourceServers.insert({
+    ...resource,
+    id: 'rs_other',
+    tenantId: TENANT_B.tenantId,
+    scopes: ['other.read'],
+  })
+  const url = TENANT_A.issuer + '/v1/resource-servers'
+  const lookup = url + '?audience=' + encodeURIComponent(resource.audience)
+  const app = buildApp(registerResourceServers, TENANT_A)
+  const foreign = buildApp(registerResourceServers, TENANT_B)
+  expect((await foreign.request(lookup, { headers }, env)).status).toBe(401)
+  expect((await app.request(lookup, { headers }, env)).status).toBe(404)
+  const post = (body: unknown) =>
+    app.request(url, { method: 'POST', headers, body: JSON.stringify(body) }, env)
+  expect((await post({ ...resource, tenant_id: TENANT_B.tenantId })).status).toBe(422)
+  expect((await post(resource)).status).toBe(201)
+  expect(await (await app.request(lookup, { headers }, env)).json()).toMatchObject(resource)
+  expect(await other.resourceServers.findMany()).toMatchObject([
+    { id: 'rs_other', scopes: ['other.read'] },
+  ])
 })
 
 describe('v1 applications 软删除', () => {

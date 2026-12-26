@@ -70,6 +70,7 @@ export const API_KEY_SCOPE_RESOURCES = [
   'permissions',
   'projects',
   'project_grants',
+  'resource_servers',
   'role_permissions',
   'roles',
   'sessions',

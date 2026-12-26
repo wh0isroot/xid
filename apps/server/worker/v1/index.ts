@@ -5,6 +5,7 @@
 import type { Hono } from 'hono'
 import type { XidHonoEnv } from '../lib/types'
 import { registerApplications } from './applications'
+import { registerResourceServers } from './resource-servers'
 import { registerConnections } from './connections'
 import { registerDirectories } from './directories'
 import { registerRoles } from './roles'
@@ -30,6 +31,7 @@ import { registerWebAuthnTrustedRootRoutes } from './webauthn-trusted-roots'
 
 export function registerV1Routes(app: Hono<XidHonoEnv>): void {
   registerApplications(app)
+  registerResourceServers(app)
   registerConnections(app)
   registerDirectories(app)
   registerRoles(app)

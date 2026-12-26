@@ -11917,6 +11917,7 @@ msgstr "プロパティ"
 msgid "Props type"
 msgstr "Props 型"
 
+#: apps/console/src/routes/org/OrgApiKeys.tsx
 #: apps/server/src/routes/consent/ScopeList.tsx
 msgid "Protected resource"
 msgstr "保護されたリソース"

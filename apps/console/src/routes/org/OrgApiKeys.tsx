@@ -67,6 +67,7 @@ const RESOURCE_LABELS: Record<ApiKeyScopeResource, MessageDescriptor> = {
   permissions: msg`Permissions`,
   projects: msg`Projects`,
   project_grants: msg`Project grants`,
+  resource_servers: msg`Protected resource`,
   role_permissions: msg`Role permissions`,
   roles: msg`Roles`,
   sessions: msg`Sessions`,

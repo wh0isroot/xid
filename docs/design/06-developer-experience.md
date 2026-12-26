@@ -487,6 +487,18 @@ size of 100. Bulk invitations are limited to 50 per hour through `RATE_LIMITER`.
 of 10 metadata PATCH requests per 10 seconds per user is not implemented and MUST NOT be claimed.
 Versioning uses the `/v1/` URL prefix.
 
+Tenant resource registration uses `/v1/resource-servers`. A top-level organization manager or a
+tenant API key with `resource_servers:write` can `POST` a name, one exact public HTTPS audience
+and 1–64 distinct custom scopes. For example, `{"name":"Orders","audience":"https://api.example/orders","scopes":["orders.read"]}`.
+Use canonical URLs without credentials, wildcards, query strings or fragments. Scope names use
+ASCII letters, digits, dots, colons, underscores and hyphens, start with a letter or digit and
+have at most 128 characters. Standard OIDC and management key scopes are reserved.
+Creation returns 201 and emits `resource_server.created`. A duplicate audience in the same tenant
+returns 409 without changing the record. A manager or `resource_servers:read` key can retrieve
+the exact record with `GET ?audience=<URL-encoded audience>`. An unknown audience returns 404.
+Registration adds scopes to the tenant catalog. Each client still needs its own allowed scopes
+and each resource server must check the signed issuer, audience, tenant, client and scopes.
+
 Enterprise SSO write rules (`/v1/connections` and `/v1/organizations/:id/sso-connections`, `/v1/organizations/:id/outbound-saml-apps`):
 
 - Inbound SAML connections accept `idp_metadata_url` or `idp_metadata_xml` (at most 1 MiB), never both. On save the server fetches the URL (public HTTPS, no redirects, 10-second timeout) or parses the XML synchronously; a fetch failure, an oversized document, unparseable metadata, or a non-public SSO/SLO endpoint returns 422 with `meta.paramName` set to the submitted field. Fields given explicitly in the request override the imported values. Saving XML clears the URL, so the daily refresh stops; saving a URL clears the stored XML.
