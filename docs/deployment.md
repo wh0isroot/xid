@@ -97,26 +97,40 @@ Cloudflare redirect prerequisite documented at
 
 ### First-party login host
 
-For an operator-managed sibling of the issuer, bind the exact hostname to the same Core Worker and
-confirm its HTTPS certificate is active. In multi-tenant mode, the optional Worker JSON variable
-`XID_LOGIN_HOST` selects a single top-level tenant by immutable IDs. Supply it through deployment
-configuration and keep real identifiers out of source control.
+A multi-tenant deployment can set the optional Core Worker JSON binding `XID_LOGIN_HOST` for one
+top-level organization. Bind the exact host to Core, verify HTTPS and supply the immutable instance
+and tenant IDs through deployment configuration. Keep real identifiers out of version control.
+No Cloudflare for SaaS registration is needed for this host.
 
-For an issuer at `https://sso.example.test`, the binding has this shape.
+For an issuer at `https://sso.example.test`, an operator-managed sibling host can be selected as follows.
 
 ```json
 { "instanceId": "inst_example", "tenantId": "org_example", "hostname": "id.example.test" }
 ```
 
-The host must be a lower-case sibling under the same parent. Use a dedicated host you control.
-Keep its name out of Cloudflare for SaaS registrations. Leave each application's issuer, discovery
-URL, client ID and callback URI unchanged. The login host opens the account portal. Browsers use
-it for passkey registration, sign-in, MFA and step-up. The existing tenant URL forwards UI pages to it.
+Only the top-level `default` organization can use the issuer itself. The instance ID, tenant ID,
+organization slug and primary hostname must all match. The optional `redirectFrom` setting preserves
+page links on an old sibling host.
 
-Before changing the RP ID, verify a second authentication method for every affected account.
-An email link can still prompt for MFA. Existing credentials remain scoped to their registration
-domain. Enroll a new passkey on the new host. To roll back, restore the previous Worker version and
-binding together. Credentials created on the new host will require that host again.
+```json
+{
+  "instanceId": "inst_example",
+  "tenantId": "org_example",
+  "hostname": "sso.example.test",
+  "redirectFrom": "id.example.test"
+}
+```
+
+A discoverable passkey request at the issuer without an application, organization or identifier
+selects `default`. Its credentials registered at the issuer remain usable. Explicit requests for
+other organizations or their clients still use their own hosts. Other organizations lose the legacy
+parent-domain option for credentials with a null RP ID. Session cookies stay local to each host.
+
+Before opting in, ensure all subdomains are under trusted control. Browsers allow subdomains to
+request parent credentials. The server accepts signatures only from the exact HTTPS origin.
+Review existing RP IDs across tenants and arrange an alternative factor for affected accounts.
+Changing the credential host requires re-enrollment. Keep issuer, clients, keys and callbacks unchanged.
+Rollback restores the previous Worker version and bindings together.
 
 ### Cloudflare for SaaS custom hostname readiness
 

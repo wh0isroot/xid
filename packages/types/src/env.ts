@@ -102,11 +102,12 @@ export type PrivacyQueueMessage = {
   requestedAt: number
 }
 
-// 由实例运营方控制的同级登录域名。JSON binding 使域名和两级不可变 ID 一起发布。
+// 运营方控制的专用登录主机。仅 default 可显式指定实例签发方，旧同级主机只做页面跳转。
 export type FirstPartyLoginHost = {
   instanceId: string
   tenantId: string
   hostname: string
+  redirectFrom?: string
 }
 
 // Cloudflare for SaaS 可选契约：整组缺省=禁用；只配一部分=配置错误

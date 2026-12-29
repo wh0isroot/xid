@@ -23,7 +23,11 @@ import { createChallenge } from '../auth/passkey-helpers'
 import { earlierPasskeyRpId } from '../auth/passkey-rp-ids'
 import { verifyPasskeyAssertion } from '../auth/passkey-assertion'
 import { requestIp, requestUserAgent, verifyTurnstile } from './shared'
-import { assertMethodAllowed, assertTenantResolvedForWebAuthn } from '../auth/hosted-policy'
+import {
+  assertMethodAllowed,
+  assertTenantResolvedForWebAuthn,
+  defaultPasskeyTenantId,
+} from '../auth/hosted-policy'
 import { auditPolicyDeniedError } from '../auth/hosted-audit'
 import {
   isInstanceEntryContext,
@@ -111,7 +115,7 @@ async function resolvePasskeyChallengeTenant(
     return result.value.tenant
   }
   const identifier = (body.identifier ?? '').trim()
-  if (!identifier) return current
+  if (!identifier) return resolvePasskeyVerifyTenant(c, undefined, undefined)
   return resolveEntryTenant(c, loginHintCandidates(identifier))
 }
 
@@ -149,8 +153,9 @@ async function resolvePasskeyVerifyTenant(
   if (clientId) {
     return resolveEntryTenant(c, [], organizationId, { applicationClientId: clientId })
   }
-  if (!organizationId) return current
-  const result = await resolveTenantContextById(c.req.raw, c.env, organizationId)
+  const selected = organizationId || defaultPasskeyTenantId(current)
+  if (!selected) return current
+  const result = await resolveTenantContextById(c.req.raw, c.env, selected)
   if (!result.ok) throw new AppError('cross_tenant_access_denied')
   return result.value.tenant
 }
@@ -168,7 +173,7 @@ export async function handlePasskeyChallenge(c: Context<XidHonoEnv>): Promise<Re
       action: 'login',
     })
   }
-  // 根域解析出的组织 rpId 是其子域:不在这里发 challenge,让浏览器到 rpId 主机完成仪式。
+  // 只在解析出的 RP 主机发 challenge。其他租户继续前往各自的组织子域。
   const ceremonyOrigin = passkeyCeremonyOrigin(c, tenant)
   if (ceremonyOrigin) {
     const state = setHandoffState(c)

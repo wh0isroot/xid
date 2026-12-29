@@ -96,7 +96,7 @@ async function assertPasskeyPolicy(c: Context<XidHonoEnv>, tenant: TenantVar): P
   }
 }
 
-// 凭证只能绑定到组织自己的 rpId 主机,不能在根域以父域或别的主机注册。
+// 凭证只能绑定到已解析组织的 RP 主机，拒绝从子域申请父域凭证。
 async function assertResolvedWebAuthnTenant(
   c: Context<XidHonoEnv>,
   tenant: TenantVar,

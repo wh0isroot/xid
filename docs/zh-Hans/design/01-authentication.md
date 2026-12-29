@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/01-authentication.md source-commit=working-tree source-blob=f52286f55fda609b3b47b0cda3bec82736ecc930 -->
+<!-- xid-translation source=docs/design/01-authentication.md source-commit=working-tree source-blob=b6e7ed9e4418ea792a9925d39a069be94bd2b6bf -->
 
 > Translation of `docs/design/01-authentication.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/01-authentication.md`](../../design/01-authentication.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -35,14 +35,14 @@ credential、不完整 profile 或缺失的必需 Membership。
 
 - `residentKey: required`,`userVerification: required`,确保 discoverable credentials
 - Conditional UI 前调用 `isConditionalMediationAvailable()`,不支持时降级按钮触发。只要浏览器支持 WebAuthn 就显示 passkey 入口;Turnstile 只拦截 verify 提交
-- 租户域上 Conditional UI 无需标识符即可启动。只有尚未解析的实例入口需要先用标识符(或已选组织、client)定位 RPID。解析出的组织 rpId 是另一台主机时,challenge 端点不发 challenge,让浏览器到该主机登录(见「仪式主机与会话交接」)。conditional 请求在 challenge 过期前、验证失败后重新发起
+- 租户域上 Conditional UI 无需标识符即可启动。未为 default 指定签发方主机时，尚未解析的实例入口需要先用标识符(或已选组织、client)定位 RPID。解析出的组织 rpId 是另一台主机时,challenge 端点不发 challenge,让浏览器到该主机登录(见「仪式主机与会话交接」)。conditional 请求在 challenge 过期前、验证失败后重新发起
 - 所有 passkey 登录都走 `POST /auth/passkey/challenge` 与 `POST /auth/passkey/verify`,并经过登录后的 MFA 门控。会话有效期始终取租户策略,客户端不能指定
 - 账户已有强因子时,新增 passkey 需要 step-up(见第 5 节)。删除 passkey 需要 step-up,同时撤销与之关联的 MFA 因子;删除后账户将没有任何登录方式时拒绝删除
 - challenge 绑定匿名 session,存 Durable Object,验证后销毁,TTL 5-10min
 - sign_count:两值均 0(平台同步 passkey 不递增)直接接受;新值 <= 历史非零值时标记异常触发风险审查而非直接拒绝;存储的 BE 为真的凭证与 aaguid 全零的平台 passkey 跳过比较以避免误报。断言的 BE 与注册时存储的值不一致时拒绝
 - attestation 按租户策略 `hostedAuth.attestationMode` 处理:`none`(默认)不校验;`indirect` 对可校验格式(`packed`、`fido-u2f`、`tpm`、`android-key`、`apple`)校验语句,语句不成立时拒绝注册,证书链抵达已配置的可信根时才把凭证标为 `enterprise_attestation_verified`,`none`、自签名和未知格式按未验证接受;`direct` 要求格式可校验且证书链抵达已配置的可信根,否则拒绝注册,因此 `fmt=none`、自签名和未知格式都被拒绝。`android-safetynet` 在 `indirect` 与 `direct` 下都拒绝
 - attestation 可信根取实例变量 `WEBAUTHN_TRUSTED_ROOTS_PEM` 与租户经 `/v1/webauthn/trusted-roots` 管理的根(KV `webauthn:trusted_roots:{tenantId}`)的并集。两处都没有根时把 `attestationMode` 切换为 `direct` 返回 422,`paramName=hostedAuth.attestationMode`;已经是 `direct` 时保存其他字段不受影响。Console 认证策略页有「Passkey attestation」分节,选项为 Not required / Check when present / Required。没有任何可信根时 Required 不可选,已保存为 Required 的除外,此时页面警告当前无人能登记 passkey。租户可信根由顶层组织的管理员在同一分节维护
-- RPID = `TenantContext.rpId`:多租户下是具体租户子域 `{slug}.{primary_domain}`,或已启用的自定义域名(多租户隔离,见 00 章 6.1)。所有仪式(登记、登录、passkey 第二因子、step-up)只在主机名等于该 rpId 的主机上进行,唯一例外是下文的较早地址入口
+- RPID = `TenantContext.rpId`:多租户下是具体租户子域 `{slug}.{primary_domain}`,或已启用的自定义域名或第一方登录主机(多租户隔离,见 00 章 6.1)。所有仪式(登记、登录、passkey 第二因子、step-up)只在主机名等于该 rpId 的主机上进行,唯一例外是下文的较早地址入口
 
 ### 数据模型
 
@@ -58,13 +58,13 @@ credential、不完整 profile 或缺失的必需 Membership。
 ### 仪式主机与会话交接
 
 - 在多租户模式下，运营方可以为一个组织指定自己管理的同级登录域名。[部署配置](../deployment.md#first-party-login-host)同时指定实例和租户 ID。按域名、应用、用户标识或会话解析时都使用同一 RP ID。登记密钥、登录、多因素认证和二次验证仅接受指定主机的精确 HTTPS 来源。签发方保留原有会话 Cookie、发现文档和签名密钥。两个主机复用现有的一次性会话交接机制。其他组织继续使用自己的验证域名。
-- 多租户下实例根域是 issuer 与 Hosted Auth 入口,但不在根域进行任何 passkey 仪式。`__Host-` 会话 cookie 不能跨主机,因此会话在实例根域与组织 rpId 主机之间交接。
-- 从实例入口登录:标识符、已选组织或 client 解析出组织后,`POST /auth/passkey/challenge` 在根域写入 `__Host-xid.handoff` state cookie 并返回 `ceremony: { origin, state }`。浏览器带着 `handoff_state` 与 `organization_id` 打开 rpId 主机上的 `/sign-in`。该次登录要续跑 `/authorize` 且无需 MFA 时,`POST /auth/passkey/verify` 返回一次性 grant 表单,浏览器把它提交到 issuer 主机,由 issuer 主机签发会话并续跑 `/authorize`。仍需 MFA 时先在 rpId 主机完成,`/authorize` 续跑经返回入口进行。
+- 实例根域默认为 issuer 与 Hosted Auth 入口。仅在显式绑定顶级 default 组织的不可变 ID 时，允许该组织在根域完成通行密钥操作。无提示登录只为该组织解析通行密钥，其他租户不能使用根域凭据或早期根域兼容入口。`__Host-` 会话 cookie 不能跨主机,因此会话在实例根域与组织 rpId 主机之间交接。
+- 从实例入口登录时，如果解析出的 RP 是不同主机，`POST /auth/passkey/challenge` 在根域写入 `__Host-xid.handoff` state cookie 并返回 `ceremony: { origin, state }`。浏览器带着 `handoff_state` 与 `organization_id` 打开 rpId 主机上的 `/sign-in`。该次登录要续跑 `/authorize` 且无需 MFA 时,`POST /auth/passkey/verify` 返回一次性 grant 表单,浏览器把它提交到 issuer 主机,由 issuer 主机签发会话并续跑 `/authorize`。仍需 MFA 时先在 rpId 主机完成,`/authorize` 续跑经返回入口进行。
 - 登记 passkey(账户安全页、`/create-passkey`、`/mfa/setup`)、`/mfa` 上的 passkey 第二因子、账户页上的 passkey step-up:在 rpId 主机以外的主机上,`POST /auth/passkey/register/options` 与 `POST /auth/mfa/passkey/options` 返回 `{ handoff: { url } }`。浏览器先到 rpId 主机的 `GET /auth/passkey/handoff/prepare`,它写入 state cookie 后把浏览器送回来源主机的 `GET /auth/passkey/handoff/start`;`start` 凭当前会话签发 grant,并自动提交到 rpId 主机的 `POST /auth/passkey/handoff`。指向 `/authorize` 的 `redirect_to` 改写为 `GET /auth/passkey/handoff/return`,rpId 主机上的流程完成后经它把会话交回 issuer 主机。在根域账户页发起的登记,落到组织地址的账户页并带 `handoff_return=1`,创建 passkey 后由页面把会话交回根域原页面。在根域账户页发起的 passkey step-up,在组织地址的 `/mfa?step_up=1&method=passkey` 完成,然后回到根域原页面并带 `stepped_up=1`,页面提示已验证。
 - `SessionHandoffDO`(绑定 `SESSION_HANDOFF`,每个随机 grant id 一个实例)只存 grant secret 与目标主机 state 的 SHA-256,以及租户、实例、目标 origin、用户、续跑路径和会话快照。grant 有效 2 分钟(`SESSION_HANDOFF_TTL_MS`),state cookie 有效 10 分钟(`SESSION_HANDOFF_STATE_MAX_AGE_SEC`)。消费时常量时间比对两个哈希,要求租户、实例、目标 origin 一致,并在同一存储事务里删除记录,grant 只能用一次。state cookie 只在消费成功后清除,伪造的表单不能打断正在进行的交接。
 - grant 只放在 POST 表单正文里,不进 URL,响应带 `no-referrer`,CSP 只允许提交到目标 origin。只在同一租户的主机之间交接:根域只接受 issuer 主机的子域作为来源,组织主机只接受 issuer。续跑路径限于 `/authorize`、`/account*`、`/mfa*`、`/create-passkey*` 和 `/auth/passkey/handoff/return`。会话状态与认证上下文(`acr`、`amr`、`aal` 和主登录方式 `auth_method`)原样携带(`pending_mfa` 交接后仍是 `pending_mfa`),目标主机重新检查用户为 active,代管(impersonation)会话不能发起交接。来源会话已完成的 step-up 随 grant 携带(方式、签发时间、到期时间、passkey 保证信息);step-up token 绑定会话 id,目标主机为新的 `active` 会话按原签发与到期时间重签,已到期则不签发。
 - prepare、start、消费、return 任一步被拒或失败都 302 到 `/sign-in?error=handoff_failed`,登录页提示用户重新登录。
-- 较早地址的凭证:仪式改到组织主机之前在实例根域登记的 passkey 绑定实例主域,`rp_id` 为 NULL。WebAuthn 允许子域 origin 以其上级可注册域名作 rpId,因此在组织 rpId 主机上 `/auth/config` 返回 `earlierPasskeyRpId`(实例主域);其他主机、单租户和自定义域名上为 null。登录页与 `/mfa` 提供「Use a passkey created on {host}」入口,由用户显式选择。服务端不自动切换,因为 `rp_id` 为 NULL 的也可能是该列出现前在组织主机登记的凭证。该入口提交 `earlier: true`,仪式以实例主域为 rpId;`/mfa` 上只列出 `rp_id` 为 NULL 的凭证。
+- 未为 default 保留签发方主机时的早期凭证：仪式改到组织主机之前在实例根域登记的 passkey 绑定实例主域,`rp_id` 为 NULL。WebAuthn 允许子域 origin 以其上级可注册域名作 rpId,因此在组织 rpId 主机上 `/auth/config` 返回 `earlierPasskeyRpId`(实例主域);其他主机、单租户和自定义域名上为 null。登录页与 `/mfa` 提供「Use a passkey created on {host}」入口,由用户显式选择。服务端不自动切换,因为 `rp_id` 为 NULL 的也可能是该列出现前在组织主机登记的凭证。该入口提交 `earlier: true`,仪式以实例主域为 rpId;`/mfa` 上只列出 `rp_id` 为 NULL 的凭证。
 - 验签时组织 rpId 接受本租户的任意凭证,实例主域只接受 `rp_id` 为 NULL 的凭证,其余 rpId 一律拒绝。`rp_id` 为 NULL 的凭证以组织 rpId 验签通过后写入该 rpId,之后不再走实例主域。账户安全页给较早地址的凭证标出「Earlier address」,提示用户为当前主机创建 passkey 后删除较早的那一个。
 
 ### 实现规格:四验证字节级流程

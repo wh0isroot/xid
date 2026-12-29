@@ -9,7 +9,9 @@ import {
 import { Hono } from 'hono'
 import { describe, expect, it, type TestContext } from 'vitest'
 import { registerPasskeyRoutes } from '../../auth/passkey'
+import { publicHostedAuthConfig } from '../../auth/hosted-policy'
 import { webAuthnOrigins } from '../../auth/passkey-assertion'
+import { earlierPasskeyRpId } from '../../auth/passkey-rp-ids'
 import { MockDurableObjectState } from '../../durable-objects/__tests__/mock-do-state'
 import { ChallengeStore } from '../../durable-objects/challenge-store'
 import { isAppError } from '../../lib/errors'
@@ -32,6 +34,12 @@ const login = 'https://id.example.test'
 const old = 'https://default.sso.example.test'
 const other = 'https://other.sso.example.test'
 const binding = { instanceId: 'inst_1', tenantId: TENANT_A.tenantId, hostname: 'id.example.test' }
+const rootBinding = {
+  ...binding,
+  hostname: new URL(issuer).hostname,
+  redirectFrom: binding.hostname,
+}
+const third = { ...TENANT_B, tenantId: 't_third' }
 
 function request(url: string, init?: RequestInit): Request {
   const headers = new Headers(init?.headers)
@@ -57,6 +65,7 @@ async function setup(t: TestContext) {
   for (const [tenant, slug] of [
     [TENANT_A, 'default'],
     [TENANT_B, 'other'],
+    [third, 'third'],
   ] as const) {
     const ctx = tenantDb(db, tenant)
     await ctx.organizations.insert({
@@ -120,6 +129,117 @@ async function setup(t: TestContext) {
 }
 
 describe('first-party login host', () => {
+  it('resolves discoverable passkeys at the issuer only for the pinned default tenant', async (t) => {
+    const { env, post, get, refreshTokenHash } = await setup(t)
+    env.XID_LOGIN_HOST = rootBinding
+    const root = await resolveTenantContext(request(issuer), env)
+    if (!root.ok) throw Error('expected instance entry')
+    expect(root.value.resolution?.unresolvedRoot).toBe(true)
+    expect(publicHostedAuthConfig(root.value).passkeyEntry.identifierRequired).toBe(false)
+    const resolved = {
+      issuer,
+      tenantId: binding.tenantId,
+      rpId: rootBinding.hostname,
+      loginHost: rootBinding.hostname,
+    }
+    expect(
+      await resolveTenantContextByApplicationClientId(request(issuer), env, 'default'),
+    ).toMatchObject({ ok: true, value: resolved })
+    expect(
+      await resolveTenantContextBySessionHash(request(issuer), env, refreshTokenHash),
+    ).toMatchObject({ ok: true, value: { tenant: resolved } })
+    expect(webAuthnOrigins(root.value, other)).toEqual([issuer])
+    for (const body of [{}, { clientId: 'default' }, { organizationId: binding.tenantId }]) {
+      const response = await post(issuer + '/auth/passkey/challenge', body)
+      expect(response.status).toBe(200)
+      const data = await response.json()
+      expect(data).toMatchObject({
+        organizationId: binding.tenantId,
+        challenge: expect.any(String),
+        sessionId: expect.any(String),
+      })
+      expect(data).not.toHaveProperty('ceremony')
+    }
+    const options = await get(issuer + '/auth/passkey/register/options', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: '__Host-xid.rt.fixture=session-fixture',
+      },
+      body: '{}',
+    })
+    expect(await options.json()).toMatchObject({ rp: { id: rootBinding.hostname } })
+    for (const from of [old, login]) {
+      const path = '/sign-in?continue=%2Faccount%2Fsecurity'
+      expect((await get(from + path)).headers.get('location')).toBe(issuer + path)
+      expect((await get(from + '/')).headers.get('location')).toBe(issuer + '/sign-in')
+    }
+    expect((await resolveTenantContext(request(login), env)).ok).toBe(false)
+    expect(
+      (await resolveTenantContextByApplicationClientId(request(login), env, 'default')).ok,
+    ).toBe(false)
+    expect((await resolveTenantContext(request(issuer + ':8443'), env)).ok).toBe(false)
+    expect((await resolveTenantContext(request(issuer.replace('https:', 'http:')), env)).ok).toBe(
+      false,
+    )
+  })
+
+  it('keeps other organizations and their application flows on their own RP hosts', async (t) => {
+    const { env, post } = await setup(t)
+    env.XID_LOGIN_HOST = rootBinding
+    for (const [tenant, client] of [
+      [TENANT_B, 'other'],
+      [third, 'third'],
+    ] as const) {
+      const own = 'https://' + client + '.sso.example.test'
+      const resolved = await resolveTenantContextByApplicationClientId(request(issuer), env, client)
+      if (!resolved.ok) throw Error('missing client')
+      expect(resolved.value).toMatchObject({
+        tenantId: tenant.tenantId,
+        issuer,
+        rpId: new URL(own).hostname,
+      })
+      expect(webAuthnOrigins(resolved.value, issuer)).toEqual([own])
+      expect(earlierPasskeyRpId(resolved.value)).toBeNull()
+      for (const body of [{ clientId: client }, { organizationId: tenant.tenantId }]) {
+        const r = await post(issuer + '/auth/passkey/challenge', body)
+        expect(await r.json()).toMatchObject({
+          organizationId: tenant.tenantId,
+          ceremony: { origin: own },
+        })
+      }
+      const direct = await post(own + '/auth/passkey/challenge', {})
+      expect(await direct.json()).toMatchObject({
+        organizationId: tenant.tenantId,
+        challenge: expect.any(String),
+      })
+    }
+  })
+
+  it('requires the instance ID, top-level default ID and default slug to agree', async (t) => {
+    const { db, env } = await setup(t)
+    for (const pin of [
+      { ...rootBinding, tenantId: third.tenantId },
+      { ...rootBinding, instanceId: 'wrong' },
+    ]) {
+      env.XID_LOGIN_HOST = pin
+      const r = await resolveTenantContext(request(issuer), env)
+      if (!r.ok) throw Error('missing instance entry')
+      expect(publicHostedAuthConfig(r.value).passkeyEntry.identifierRequired).toBe(true)
+      const target = await resolveTenantContextByApplicationClientId(request(issuer), env, 'third')
+      expect(target).toMatchObject({ ok: true, value: { rpId: 'third.sso.example.test' } })
+    }
+    env.XID_LOGIN_HOST = rootBinding
+    db.database.prepare("UPDATE organizations SET slug='renamed' WHERE id=?").run(binding.tenantId)
+    db.database.prepare("UPDATE organizations SET slug='default' WHERE id=?").run(third.tenantId)
+    const changed = await resolveTenantContext(request(issuer), env)
+    if (!changed.ok) throw Error('missing new instance entry')
+    expect(publicHostedAuthConfig(changed.value).passkeyEntry.identifierRequired).toBe(true)
+    expect(
+      await resolveTenantContextByApplicationClientId(request(issuer), env, 'default'),
+    ).toMatchObject({ ok: true, value: { rpId: 'renamed.sso.example.test' } })
+  })
+
   it('keeps one issuer and pins the tenant by ID for host, application and session resolution', async (t) => {
     const { env, refreshTokenHash } = await setup(t)
     const root = await resolveTenantContext(request(issuer), env)

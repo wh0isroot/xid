@@ -79,9 +79,24 @@ export type PublicPasskeyEntry = {
   reregistrationRequired: boolean
 }
 
+// 只有实例和 default 的不可变 ID、具体主机均已匹配，才可省略标识符。
+// 此默认值只用于发现式通行密钥，不改变密码、邮箱和 OAuth 的租户选择。
+export function defaultPasskeyTenantId(tenant: TenantContext): string | undefined {
+  return tenant.resolution?.unresolvedRoot &&
+    tenant.issuerRpReserved &&
+    tenant.loginHost &&
+    tenant.loginHost === tenant.resolution.primaryDomain &&
+    tenant.rpId === tenant.loginHost &&
+    tenant.issuer === `https://${tenant.loginHost}`
+    ? tenant.tenantId
+    : undefined
+}
+
 function publicPasskeyEntry(tenant: TenantContext): PublicPasskeyEntry {
   return {
-    identifierRequired: Boolean(tenant.resolution?.unresolvedRoot),
+    identifierRequired: Boolean(
+      tenant.resolution?.unresolvedRoot && !defaultPasskeyTenantId(tenant),
+    ),
     reregistrationRequired: Boolean(tenant.customHostname && tenant.requiresPasskeyReregistration),
   }
 }

@@ -122,8 +122,22 @@ function instanceOriginForRequest(request: Request, instance: InstanceRow): stri
   return new URL(request.url).origin
 }
 
-// 仅限运营方绑定的 HTTPS 同级主机，不允许父域、实例子域、通配符或任意外域。
-// 配置按请求绑定实例，不能由组织元数据、客户端或 Host 参数指定。
+// 不接受父域、子域、通配符、端口或任意外域。
+function isSibling(host: string, primary: string): boolean {
+  const suffix = primary.slice(primary.indexOf('.') + 1)
+  const [label, ...parent] = host.split('.')
+  return (
+    primary.includes('.') &&
+    suffix.includes('.') &&
+    host !== primary &&
+    parent.join('.') === suffix &&
+    !!label &&
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label) &&
+    host.length <= 253
+  )
+}
+
+// 配置按部署时的实例和组织 ID 绑定。将签发方本身用作 RP 时还必须在解析组织后核对 default。
 function withLoginHost(instance: InstanceRow, env: ResolveEnv): InstanceRow {
   const login = env.XID_LOGIN_HOST
   if (
@@ -133,28 +147,38 @@ function withLoginHost(instance: InstanceRow, env: ResolveEnv): InstanceRow {
     typeof login.tenantId !== 'string' ||
     !login.tenantId ||
     typeof login.hostname !== 'string' ||
-    login.hostname === instance.primaryDomain
-  )
-    return instance
-  const suffix = instance.primaryDomain.slice(instance.primaryDomain.indexOf('.') + 1)
-  const [label, ...parent] = login.hostname.split('.')
-  if (
-    !instance.primaryDomain.includes('.') ||
-    !suffix.includes('.') ||
-    parent.join('.') !== suffix ||
-    !label ||
-    !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label) ||
-    login.hostname.length > 253
+    (login.hostname !== instance.primaryDomain &&
+      !isSibling(login.hostname, instance.primaryDomain)) ||
+    (login.redirectFrom !== undefined &&
+      (login.hostname !== instance.primaryDomain ||
+        typeof login.redirectFrom !== 'string' ||
+        !isSibling(login.redirectFrom, instance.primaryDomain)))
   )
     return instance
   return { ...instance, login }
 }
 
-// 同一租户从 issuer、会话、应用或组织地址解析时，使用同一具体的 WebAuthn 主机。
-function rpIdFor(instance: InstanceRow, org: OrgRow): string {
-  if (instance.mode === 'single_tenant') return instance.primaryDomain
-  if (instance.login?.tenantId === org.tenantId) return instance.login.hostname
-  return `${org.slug}.${instance.primaryDomain}`
+function isDedicatedLoginHost(
+  instance: InstanceRow,
+  host: string,
+): instance is InstanceRow & { login: FirstPartyLoginHost } {
+  return host !== instance.primaryDomain && instance.login?.hostname === host
+}
+
+function loginHostFor(instance: InstanceRow, org: OrgRow): string | undefined {
+  const login = instance.login
+  if (
+    !login ||
+    org.id !== login.tenantId ||
+    org.tenantId !== login.tenantId ||
+    org.instanceId !== login.instanceId ||
+    org.parentOrgId !== null ||
+    org.deletedAt !== null ||
+    org.status !== 'active'
+  )
+    return undefined
+  if (login.hostname === instance.primaryDomain && org.slug !== DEFAULT_ORG_SLUG) return undefined
+  return login.hostname
 }
 
 function rootResolvedContextOptions(
@@ -292,15 +316,21 @@ async function buildContext(
     loadOrgPolicy(db, org.tenantId, org.id),
     loadInstanceSigningKeys(db, instance.id),
   ])
+  const loginHost =
+    options.rpId === undefined || options.resolution?.unresolvedRoot
+      ? loginHostFor(instance, org)
+      : undefined
+  const nativeRpId =
+    instance.mode === 'single_tenant'
+      ? instance.primaryDomain
+      : `${org.slug}.${instance.primaryDomain}`
   return {
     tenantId: org.tenantId,
     instanceId: instance.id,
     issuer: options.issuer ?? instanceIssuerFor(instance),
-    rpId: options.rpId ?? rpIdFor(instance, org),
-    ...(instance.login?.tenantId === org.tenantId &&
-    (options.rpId === undefined || options.resolution?.unresolvedRoot)
-      ? { loginHost: instance.login.hostname }
-      : {}),
+    rpId: options.rpId ?? loginHost ?? nativeRpId,
+    ...(loginHost ? { loginHost } : {}),
+    ...(instance.login?.hostname === instance.primaryDomain ? { issuerRpReserved: true } : {}),
     ...(options.resolution === undefined ? {} : { resolution: options.resolution }),
     ...(options.hostedAuthOrigin === undefined
       ? {}
@@ -375,11 +405,13 @@ async function resolveMultiTenant(
   hostname: string,
   origin = instanceIssuerFor(instance),
 ): Promise<Result<TenantContext>> {
-  if (instance.login?.hostname === hostname) {
+  if (isDedicatedLoginHost(instance, hostname)) {
     const result = await resolveOrgById(db, instance, instance.login.tenantId, {
       hostedAuthOrigin: `https://${hostname}`,
     })
     if (!result.ok) return result
+    if (result.value.loginHost !== hostname)
+      return err('tenant_not_found', 'Unbound login host', 404)
     return { ok: true, value: { ...result.value, customHostname: hostname } }
   }
   const suffix = `.${instance.primaryDomain}`
@@ -646,7 +678,7 @@ async function instanceForRequest(
   if (instance.status !== 'active') return err('tenant_suspended', 'Instance is suspended', 403)
   const bound = withLoginHost(instance, env)
   const pinned = env.XID_LOGIN_HOST?.hostname
-  if (pinned && pinned !== instance.primaryDomain) {
+  if (pinned && (pinned !== instance.primaryDomain || bound.login)) {
     const url = new URL(request.url)
     if (
       (hostname === pinned || url.hostname === pinned) &&
@@ -966,8 +998,10 @@ export async function resolveTenantContextByApplicationClientId(
     return err('tenant_not_found', 'Application client is not active', 404)
   }
   const tenantId = applications[0].tenantId
+  if (instance.login?.redirectFrom === instanceResult.value.hostname)
+    return err('tenant_not_found', 'Redirect host cannot authorize a client', 404)
   if (
-    instance.login?.hostname === instanceResult.value.hostname &&
+    isDedicatedLoginHost(instance, instanceResult.value.hostname) &&
     instance.login.tenantId !== tenantId
   )
     return err('tenant_not_found', 'Application does not belong to this login host', 404)
@@ -988,7 +1022,7 @@ export async function resolveTenantContextByApplicationClientId(
     return err('tenant_not_found', 'Application Tenant is not active in this Instance', 404)
   }
 
-  if (instance.login?.hostname === instanceResult.value.hostname) {
+  if (isDedicatedLoginHost(instance, instanceResult.value.hostname)) {
     return resolveMultiTenant(db, instance, instanceResult.value.hostname)
   }
   return resolveOrgById(
@@ -1120,6 +1154,24 @@ export async function resolveTenantContextBySamlServiceProvider(
   )
   if (!context.ok) return context
   return { ok: true, value: { status: 'resolved', tenant: context.value } }
+}
+
+// 旧域只用于页面跳转，不作为 API、会话或通行密钥的租户地址。
+export async function resolveLoginRedirect(
+  request: Request,
+  env: ResolveEnv,
+): Promise<string | null> {
+  const db = drizzle(env.DB, { schema })
+  const result = await instanceForRequest(db, request, env)
+  if (!result.ok || result.value.customHostname) return null
+  const { hostname, instance } = result.value
+  if (
+    hostname !== instance.login?.redirectFrom ||
+    new URL(request.url).origin !== `https://${hostname}`
+  )
+    return null
+  const root = await resolveMultiTenant(db, instance, instance.primaryDomain)
+  return root.ok && root.value.loginHost === instance.primaryDomain ? root.value.issuer : null
 }
 
 export async function resolveTenantContext(

@@ -80,6 +80,7 @@ function originForHost(c: Context<XidHonoEnv>, hostname: string): string {
 
 export function ceremonyHostOrigin(c: Context<XidHonoEnv>, tenant: TenantVar): string {
   if (tenant.loginHost) return `https://${tenant.loginHost}`
+  if (tenant.issuerRpReserved) return `https://${tenant.rpId}`
   return originForHost(c, tenant.rpId)
 }
 
