@@ -346,6 +346,54 @@ describe('/token authorization_code', () => {
     expect(capture.updates.some((s) => /update.*authorization_codes/is.test(s))).toBe(true)
   })
 
+  it.each([
+    ['openid email profile', 1, 't_1', USER_ID, 'app_1', true],
+    ['openid profile', 1, 't_1', USER_ID, 'app_1', false],
+    ['openid email', 0, 't_1', USER_ID, 'app_1', false],
+    ['openid email', 1, 't_other', USER_ID, 'app_1', false],
+    ['openid email', 1, 't_1', 'other', 'app_1', false],
+    ['openid email', 1, 't_1', USER_ID, 'other_app', true],
+  ] as const)(
+    'ID token email: %s %i %s %s %s',
+    async (scope, verified, tenant, owner, appId, included) => {
+      const { ctx, kekB64 } = await buildTestTenant()
+      const challengeVerifier = generateCodeVerifier()
+      const challenge = await computeS256Challenge(challengeVerifier)
+      const clientId = appId + '_client'
+      const tables: TableSet = {
+        applications: [await appRow({ id: appId, client_id: clientId })],
+        authorization_codes: [
+          codeRow({
+            client_id: clientId,
+            code_challenge: challenge,
+            code_challenge_method: 'S256',
+            scope,
+          }),
+        ],
+        users: [activeUserRow({ primary_email_id: 'em_1' })],
+        user_emails: [
+          { id: 'em_1', tenant_id: tenant, user_id: owner, email: 'alice@example.com', verified },
+        ],
+      }
+      const { app, env } = await setup(tables, ctx, kekB64)
+
+      const res = await postForm(app, env, {
+        grant_type: 'authorization_code',
+        code: 'ac_test_code',
+        redirect_uri: 'https://rp.example/cb',
+        code_verifier: challengeVerifier,
+        client_id: clientId,
+        client_secret: CLIENT_SECRET,
+      })
+
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as Record<string, string>
+      const idPayload = await verifyIdPayload(ctx, body['id_token']!)
+      expect(idPayload['email']).toBe(included ? 'alice@example.com' : undefined)
+      expect(idPayload['email_verified']).toBe(included ? true : undefined)
+    },
+  )
+
   it('code 无 session 关联 -> id_token 不带 sid', async () => {
     const { ctx, kekB64 } = await buildTestTenant()
     const challengeVerifier = generateCodeVerifier()
