@@ -4,7 +4,7 @@
 
 import { importJwkForVerify, loadSigningKey } from '@xid-kit/crypto'
 import type { VerifyKeySet } from '@xid-kit/crypto'
-import { createTenantDb, schema } from '@xid-kit/db'
+import { createTenantDb, schema, sharedSignIn } from '@xid-kit/db'
 import { DEFAULT_TOKEN_POLICY } from '@xid-kit/types'
 import type { SigningAlg, TenantContext, TokenPolicy } from '@xid-kit/types'
 import { and, eq, isNull } from 'drizzle-orm'
@@ -87,6 +87,12 @@ export async function findTenantClient(
   ctx: TenantContext,
   clientId: string,
 ): Promise<ClientRow | null> {
+  if (clientId.startsWith('shared.')) {
+    const shared = await sharedSignIn(d1, ctx.instanceId, clientId, ctx.tenantId)
+    return shared && !validateClientRegistrationPolicy(storedClientPolicy(shared.client))
+      ? shared.client
+      : null
+  }
   const db = createTenantDb(d1, ctx)
   const row = await db.applications.findOne(
     and(eq(schema.applications.clientId, clientId), eq(schema.applications.status, 'active')),

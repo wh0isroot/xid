@@ -23,7 +23,7 @@ import {
   normalizeSocialProviders,
   normalizeTokenPolicy,
 } from '@xid-kit/types'
-import { and, eq, gt, inArray, isNull } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNull, or } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
 import * as schema from './schema'
 
@@ -989,6 +989,19 @@ export async function resolveTenantContextByApplicationClientId(
   if (!instanceResult.ok) return instanceResult
   const { instance } = instanceResult.value
 
+  if (normalizedClientId.startsWith('shared.')) {
+    const shared =
+      instance.mode === 'multi_tenant' && instanceResult.value.hostname === instance.primaryDomain
+        ? await sharedSignIn(env.DB, instance.id, normalizedClientId)
+        : null
+    if (!shared) return err('tenant_not_found', 'Application client is not active', 404)
+    return resolveOrgById(
+      db,
+      instance,
+      shared.client.tenantId,
+      rootResolvedContextOptions(instance, instanceOriginForRequest(request, instance)),
+    )
+  }
   const applications = await db
     .select({ tenantId: schema.applications.tenantId, status: schema.applications.status })
     .from(schema.applications)
@@ -1189,4 +1202,113 @@ export async function resolveTenantContext(
   return instance.mode === 'single_tenant'
     ? resolveSingleTenant(db, instance, origin)
     : resolveMultiTenant(db, instance, hostname, origin)
+}
+
+// Shared sign-in is a projection of one public registration, never a second
+// tenant's DB handle. The application registry supplies the owner tenant.
+export async function sharedSignIn(
+  d1: D1Database,
+  instanceId: string | undefined,
+  alias: string,
+  recipient?: string,
+  userId?: string,
+) {
+  const match = /^shared\.(org_[a-zA-Z0-9]+)\.([a-zA-Z0-9_-]+)$/.exec(alias)
+  if (!match || !instanceId || (recipient !== undefined && recipient !== match[1])) return null
+  const target = match[1]!
+  const db = drizzle(d1, { schema })
+  const a = schema.applications
+  const p = schema.projects
+  const g = schema.projectGrants
+  const o = schema.organizations
+  const [row] = await db
+    .select({ client: a, grant: g })
+    .from(a)
+    .innerJoin(p, and(eq(p.tenantId, a.tenantId), eq(p.id, a.projectId), eq(p.orgId, a.tenantId)))
+    .innerJoin(
+      o,
+      and(eq(o.tenantId, a.tenantId), eq(o.id, a.tenantId), eq(o.instanceId, instanceId)),
+    )
+    .innerJoin(
+      g,
+      and(eq(g.tenantId, a.tenantId), eq(g.grantedByOrgId, p.orgId), eq(g.grantedProjectId, p.id)),
+    )
+    .where(
+      and(
+        eq(a.clientId, match[2]!),
+        eq(a.status, 'active'),
+        eq(a.clientType, 'public'),
+        eq(a.tokenEndpointAuthMethod, 'none'),
+        eq(a.requirePkce, true),
+        eq(a.requireOrgContext, true),
+        isNull(a.clientSecretHash),
+        eq(o.status, 'active'),
+        isNull(o.deletedAt),
+        eq(p.status, 'active'),
+        isNull(p.deletedAt),
+        eq(g.status, 'active'),
+        isNull(g.revokedAt),
+        eq(g.grantedToOrgId, target),
+      ),
+    )
+    .limit(1)
+  if (
+    !row ||
+    row.client.tenantId === target ||
+    row.client.allowedScopes.join() !== 'openid' ||
+    row.client.allowedResponseTypes.join() !== 'code' ||
+    row.client.allowedGrantTypes.join() !== 'authorization_code'
+  )
+    return null
+  if (!(await activeRootOrganization(d1, instanceId, target))) return null
+  if (userId !== undefined) {
+    const u = schema.userGrants
+    const r = schema.roles
+    const [role] = await db
+      .select({ id: u.id })
+      .from(u)
+      .innerJoin(
+        r,
+        and(eq(r.tenantId, u.tenantId), eq(r.projectId, u.projectId), eq(r.id, u.roleId)),
+      )
+      .where(
+        and(
+          eq(u.tenantId, row.grant.tenantId),
+          eq(u.projectId, row.grant.grantedProjectId),
+          eq(u.grantedViaGrantId, row.grant.id),
+          eq(u.userId, userId),
+          isNull(u.revokedAt),
+          or(isNull(u.expiresAt), gt(u.expiresAt, new Date())),
+          eq(r.status, 'active'),
+          isNull(r.deletedAt),
+        ),
+      )
+      .limit(1)
+    if (!role) return null
+  }
+  return { client: { ...row.client, clientId: alias, tenantId: target }, grant: row.grant }
+}
+
+export async function activeRootOrganization(
+  d1: D1Database,
+  instanceId: string | undefined,
+  id: string,
+) {
+  if (!instanceId) return false
+  const o = schema.organizations
+  const [org] = await drizzle(d1, { schema })
+    .select({ id: o.id })
+    .from(o)
+    .where(
+      and(
+        eq(o.tenantId, id),
+        eq(o.id, id),
+        eq(o.instanceId, instanceId),
+        isNull(o.parentOrgId),
+        eq(o.status, 'active'),
+        isNull(o.deletedAt),
+      ),
+    )
+    .limit(1)
+  return !!org
 }
