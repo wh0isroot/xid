@@ -1,6 +1,6 @@
 // /authorize 组织与 RBAC 上下文:active org 复核、Project access policy、ProjectGrant 解析。
 
-import { createTenantDb, schema } from '@xid-kit/db'
+import { createTenantDb, schema, sharedSignIn } from '@xid-kit/db'
 import { and, asc, eq, gt, inArray, isNull, or } from 'drizzle-orm'
 import type { Result, XidError } from '@xid-kit/types'
 import type { Context } from 'hono'
@@ -77,6 +77,21 @@ export async function resolveAuthorizeRbacContext(
 ): Promise<Result<AuthorizeRbacContext, XidError>> {
   const active = await loadActiveOrg(c, input.session)
   if (!active.ok) return active
+  if (input.client.clientId?.startsWith('shared.')) {
+    const ctx = c.get('tenant')
+    const share =
+      active.value?.id === ctx.tenantId &&
+      (await sharedSignIn(
+        c.env.DB,
+        ctx.instanceId,
+        input.client.clientId,
+        ctx.tenantId,
+        input.session.userId,
+      ))
+    if (!share || share.grant.grantedProjectId !== input.client.projectId)
+      return authzFail('access_denied', 'user not authorized via grant', 403)
+    return { ok: true, value: { activeOrgId: ctx.tenantId, projectGrantId: share.grant.id } }
+  }
   if (!active.value) return resolveOrgLessContext(c, input.client)
   if (!input.client.projectId) {
     return { ok: true, value: { activeOrgId: active.value.id, projectGrantId: null } }

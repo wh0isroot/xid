@@ -2,7 +2,7 @@
 // list/get/create/revoke。撤销不物理删除,同时级联标记对应 user_grants.revoked_at。
 // 路由前缀:/v1/project-grants
 
-import { createTenantDb, schema } from '@xid-kit/db'
+import { createTenantDb, schema, activeRootOrganization } from '@xid-kit/db'
 import { and, asc, eq, isNull } from 'drizzle-orm'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
@@ -120,8 +120,13 @@ app.post('/', async (c) => {
   }
 
   await requireOrg(c, byOrgId)
-  await requireOrg(c, toOrgId)
   await authorizeProjectManagement(c, actor, projectId)
+  if (
+    actor.kind === 'session' ||
+    byOrgId !== tenant.tenantId ||
+    !(await activeRootOrganization(c.env.DB, tenant.instanceId, toOrgId))
+  )
+    await requireOrg(c, toOrgId)
   await requireProjectBelongsToOrg(c, projectId, byOrgId)
 
   const existing = await db.projectGrants.findOne(

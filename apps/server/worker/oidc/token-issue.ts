@@ -10,7 +10,7 @@ import {
   signClaims,
 } from '@xid-kit/protocol'
 import type { AccessTokenOptions, IssuedRefreshToken, RefreshTokenRecord } from '@xid-kit/protocol'
-import { createTenantDb, schema } from '@xid-kit/db'
+import { createTenantDb, schema, sharedSignIn } from '@xid-kit/db'
 import { and, eq, gt, isNull, or } from 'drizzle-orm'
 import type { ActClaim, AmrValue, AuthorizationDetails, Result, XidError } from '@xid-kit/types'
 import type { Context } from 'hono'
@@ -226,6 +226,37 @@ export async function resolveTokenGrantContext(
     if (!membership) return fail('access_denied', 'active organization revoked or not found', 403)
   }
 
+  if (tc.client.clientId?.startsWith('shared.')) {
+    const ctx = tc.c.get('tenant')
+    const share =
+      activeOrg?.id === ctx.tenantId &&
+      (await sharedSignIn(
+        tc.c.env.DB,
+        ctx.instanceId,
+        tc.client.clientId,
+        ctx.tenantId,
+        input.userId,
+      ))
+    if (
+      !activeOrg ||
+      !share ||
+      share.grant.id !== input.projectGrantId ||
+      share.grant.grantedProjectId !== tc.client.projectId
+    )
+      return fail('access_denied', 'user not authorized via grant', 403)
+    return {
+      ok: true,
+      value: {
+        activeOrg: { id: activeOrg.id, slug: activeOrg.slug },
+        grant: {
+          grantId: share.grant.id,
+          grantedProjectId: share.grant.grantedProjectId,
+          grantedByOrgId: share.grant.grantedByOrgId,
+          grantedToOrgId: share.grant.grantedToOrgId,
+        },
+      },
+    }
+  }
   const grant = input.projectGrantId
     ? await db.projectGrants.findOne(
         and(

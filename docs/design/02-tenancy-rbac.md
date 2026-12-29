@@ -731,3 +731,13 @@ writes a `user_grants` row carrying `granted_via_request_id` for traceability pl
 
 The wire surface lives in chapter 06 section 7 (Management API) and the `/auth/access-requests` /
 `/auth/access-approvals` session endpoints; v1 ships no UI page for either flow.
+
+### Shared public sign-in
+
+An owner may grant a public, PKCE-only, openid-only code client to another active
+root organization in the same instance. The relying party pins the delegated client
+identifier `shared.<recipient org id>.<original client id>` for the entire flow.
+The recipient owns the session and consent. The owner retains the sole registration,
+redirect URI list, project and grants. Authorization and redemption require an active
+recipient membership and an unexpired owner-side user grant via that exact project
+grant. Sharing does not transfer management rights, secrets or general API scopes.

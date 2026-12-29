@@ -22,6 +22,8 @@ export {
 } from './org-units'
 export type { ApproverResolution, OrgUnitMemberRow, OrgUnitRow, OrgUnitScope } from './org-units'
 export {
+  activeRootOrganization,
+  sharedSignIn,
   instanceIssuerFor,
   resolveLoginRedirect,
   resolveTenantContext,
