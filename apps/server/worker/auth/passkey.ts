@@ -147,7 +147,7 @@ passkey.post('/register/options', async (c) => {
   )
   return c.json({
     challenge,
-    rp: { id: tenant.rpId, name: tenant.issuer },
+    rp: { id: tenant.rpId, name: tenant.loginHost ?? tenant.issuer },
     user: {
       id: base64UrlEncode(new TextEncoder().encode(session.userId)),
       name: label.name,

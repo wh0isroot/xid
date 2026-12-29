@@ -92,6 +92,25 @@ placeholder A record 可以指向 `192.0.2.0`,AAAA record 可以指向 `100::`,�
 release preflight 标记为 PASS。这个要求来自 Cloudflare 文档中的 redirect 前置条件:
 `https://developers.cloudflare.com/workers/configuration/routing/custom-domains/#redirect-between-www-and-root-domain`。
 
+### First-party login host
+
+如果登录域名和签发方是自行管理的同级主机，先将精确域名绑定到同一个 Core Worker，确认 HTTPS 证书生效。
+多租户模式支持用可选的 Worker JSON 变量 `XID_LOGIN_HOST` 指定一个顶级租户。
+实例和租户使用不可变 ID。真实配置只保存在部署环境。
+
+假设签发方是 `https://sso.example.test`，可使用以下示例。
+
+```json
+{ "instanceId": "inst_example", "tenantId": "org_example", "hostname": "id.example.test" }
+```
+
+使用同一父域下专用的小写主机名，无需在 Cloudflare for SaaS 重复登记。
+应用的签发方、发现地址、客户端 ID 和回调地址都保持不变。登录域名提供账户门户，浏览器会在这里登记通行密钥、登录、完成多因素认证和二次验证。原组织地址的交互页面会跳转至新域名。
+
+切换前先确认每个受影响账号都有可用的备用验证方式。邮箱链接登录仍可能需要二次验证。
+原通行密钥继续绑定原来的域名，用户需要在新域名登记密钥。回滚时同时恢复旧版 Worker 和旧绑定。
+在新域名登记的密钥只能在该域名重新启用后使用。
+
 ### Cloudflare for SaaS custom hostname readiness
 
 custom sign-in hostname 是可选能力。开启后,Core 通过 organization Console 和 Management

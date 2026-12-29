@@ -95,6 +95,29 @@ the Site Worker terminates the request and returns the redirect. Confirm
 Cloudflare redirect prerequisite documented at
 `https://developers.cloudflare.com/workers/configuration/routing/custom-domains/#redirect-between-www-and-root-domain`.
 
+### First-party login host
+
+For an operator-managed sibling of the issuer, bind the exact hostname to the same Core Worker and
+confirm its HTTPS certificate is active. In multi-tenant mode, the optional Worker JSON variable
+`XID_LOGIN_HOST` selects a single top-level tenant by immutable IDs. Supply it through deployment
+configuration and keep real identifiers out of source control.
+
+For an issuer at `https://sso.example.test`, the binding has this shape.
+
+```json
+{ "instanceId": "inst_example", "tenantId": "org_example", "hostname": "id.example.test" }
+```
+
+The host must be a lower-case sibling under the same parent. Use a dedicated host you control.
+Keep its name out of Cloudflare for SaaS registrations. Leave each application's issuer, discovery
+URL, client ID and callback URI unchanged. The login host opens the account portal. Browsers use
+it for passkey registration, sign-in, MFA and step-up. The existing tenant URL forwards UI pages to it.
+
+Before changing the RP ID, verify a second authentication method for every affected account.
+An email link can still prompt for MFA. Existing credentials remain scoped to their registration
+domain. Enroll a new passkey on the new host. To roll back, restore the previous Worker version and
+binding together. Credentials created on the new host will require that host again.
+
 ### Cloudflare for SaaS custom hostname readiness
 
 Custom sign-in hostnames are optional. When enabled, Core creates and polls Cloudflare for SaaS

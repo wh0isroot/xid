@@ -75,6 +75,23 @@ async function serveUnroutedConsole(c: Context<XidHonoEnv>): Promise<Response> {
 
 async function serveCoreSpaAsset(c: Context<XidHonoEnv>): Promise<Response> {
   const url = new URL(c.req.url)
+  // 仅对浏览器页面规范化地址。协议端点、令牌及实例根域均不重定向。
+  if (
+    c.env.XID_LOGIN_HOST &&
+    (c.req.method === 'GET' || c.req.method === 'HEAD') &&
+    (url.pathname === '/' || isCoreSpaRoute(url.pathname))
+  ) {
+    const result = await resolveTenantContext(c.req.raw, c.env)
+    if (result.ok && result.value.loginHost && url.origin !== result.value.issuer) {
+      const target = new URL(`https://${result.value.loginHost}`)
+      if (target.origin !== url.origin || url.pathname === '/') {
+        target.pathname = url.pathname === '/' ? '/sign-in' : url.pathname
+        target.search = url.search
+        c.header('Cache-Control', 'no-store')
+        return c.redirect(target.toString(), 302)
+      }
+    }
+  }
   if (url.pathname === '/docs' || url.pathname.startsWith('/docs/')) {
     return movedSurfaceNotFound('site')
   }

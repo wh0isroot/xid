@@ -223,6 +223,9 @@ function appFor(options: RegisterCustomHostnamesOptions): Hono<XidHonoEnv> {
     let hostname: string
     try {
       hostname = normalizeCustomHostname(body.hostname, primaryDomain(c))
+      if (hostname === c.env.XID_LOGIN_HOST?.hostname) {
+        throw new CloudflareCustomHostnameError('cloudflare_for_saas_invalid_hostname')
+      }
     } catch (error) {
       throw mapCloudflareError(error, 'hostname')
     }

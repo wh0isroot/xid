@@ -79,21 +79,22 @@ function originForHost(c: Context<XidHonoEnv>, hostname: string): string {
 }
 
 export function ceremonyHostOrigin(c: Context<XidHonoEnv>, tenant: TenantVar): string {
+  if (tenant.loginHost) return `https://${tenant.loginHost}`
   return originForHost(c, tenant.rpId)
 }
 
 // 当前主机不是租户 rpId 时返回应当完成仪式的 origin;同主机返回 null。
 export function passkeyCeremonyOrigin(c: Context<XidHonoEnv>, tenant: TenantVar): string | null {
-  if (new URL(c.req.url).hostname === tenant.rpId) return null
-  return ceremonyHostOrigin(c, tenant)
+  const ceremony = ceremonyHostOrigin(c, tenant)
+  return requestOrigin(c) === ceremony ? null : ceremony
 }
 
 // 同一租户只在组织 rpId 主机与 issuer 主机之间交接。
 export function handoffTargets(c: Context<XidHonoEnv>, tenant: TenantVar): string[] {
   const current = requestOrigin(c)
-  return [ceremonyHostOrigin(c, tenant), issuerOrigin(tenant)].filter(
-    (origin, index, all) => origin !== current && all.indexOf(origin) === index,
-  )
+  const pair = [ceremonyHostOrigin(c, tenant), issuerOrigin(tenant)]
+  if (tenant.loginHost && !pair.includes(current)) return []
+  return pair.filter((origin, index, all) => origin !== current && all.indexOf(origin) === index)
 }
 
 // 目标主机写入 state cookie,同时把值交给浏览器带到来源主机去签发 grant。

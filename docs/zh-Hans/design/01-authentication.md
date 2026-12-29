@@ -57,6 +57,7 @@ credential、不完整 profile 或缺失的必需 Membership。
 
 ### 仪式主机与会话交接
 
+- 在多租户模式下，运营方可以为一个组织指定自己管理的同级登录域名。[部署配置](../deployment.md#first-party-login-host)同时指定实例和租户 ID。按域名、应用、用户标识或会话解析时都使用同一 RP ID。登记密钥、登录、多因素认证和二次验证仅接受指定主机的精确 HTTPS 来源。签发方保留原有会话 Cookie、发现文档和签名密钥。两个主机复用现有的一次性会话交接机制。其他组织继续使用自己的验证域名。
 - 多租户下实例根域是 issuer 与 Hosted Auth 入口,但不在根域进行任何 passkey 仪式。`__Host-` 会话 cookie 不能跨主机,因此会话在实例根域与组织 rpId 主机之间交接。
 - 从实例入口登录:标识符、已选组织或 client 解析出组织后,`POST /auth/passkey/challenge` 在根域写入 `__Host-xid.handoff` state cookie 并返回 `ceremony: { origin, state }`。浏览器带着 `handoff_state` 与 `organization_id` 打开 rpId 主机上的 `/sign-in`。该次登录要续跑 `/authorize` 且无需 MFA 时,`POST /auth/passkey/verify` 返回一次性 grant 表单,浏览器把它提交到 issuer 主机,由 issuer 主机签发会话并续跑 `/authorize`。仍需 MFA 时先在 rpId 主机完成,`/authorize` 续跑经返回入口进行。
 - 登记 passkey(账户安全页、`/create-passkey`、`/mfa/setup`)、`/mfa` 上的 passkey 第二因子、账户页上的 passkey step-up:在 rpId 主机以外的主机上,`POST /auth/passkey/register/options` 与 `POST /auth/mfa/passkey/options` 返回 `{ handoff: { url } }`。浏览器先到 rpId 主机的 `GET /auth/passkey/handoff/prepare`,它写入 state cookie 后把浏览器送回来源主机的 `GET /auth/passkey/handoff/start`;`start` 凭当前会话签发 grant,并自动提交到 rpId 主机的 `POST /auth/passkey/handoff`。指向 `/authorize` 的 `redirect_to` 改写为 `GET /auth/passkey/handoff/return`,rpId 主机上的流程完成后经它把会话交回 issuer 主机。在根域账户页发起的登记,落到组织地址的账户页并带 `handoff_return=1`,创建 passkey 后由页面把会话交回根域原页面。在根域账户页发起的 passkey step-up,在组织地址的 `/mfa?step_up=1&method=passkey` 完成,然后回到根域原页面并带 `stepped_up=1`,页面提示已验证。

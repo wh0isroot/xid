@@ -108,6 +108,8 @@ function isAllowedSource(c: Context<XidHonoEnv>, source: string): boolean {
   const tenant = c.get('tenant')
   const issuer = new URL(issuerOrigin(tenant))
   if (!isInstanceEntryContext(tenant)) return source === issuer.origin
+  // 根域仍接受原生组织子域。额外的第一方来源必须与已解析的登录域完全相同。
+  if (tenant.loginHost && source === `https://${tenant.loginHost}`) return true
   const url = new URL(source)
   return url.protocol === issuer.protocol && url.hostname.endsWith(`.${issuer.hostname}`)
 }

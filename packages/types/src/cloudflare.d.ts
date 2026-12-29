@@ -5,6 +5,7 @@ import type {
   CloudflareForSaasEnv,
   EmailProviderName,
   EmailQueueMessage,
+  FirstPartyLoginHost,
   MeteringQueueEnvelope,
   PrivacyQueueMessage,
   ScimSyncQueueMessage,
@@ -20,6 +21,7 @@ import type {
  * ambient 引用集中在本 type-only 子路径，避免浏览器侧误拉 `@cloudflare/workers-types`。
  */
 export type Env = CloudflareForSaasEnv & {
+  XID_LOGIN_HOST?: FirstPartyLoginHost
   DB: D1Database
   CACHE: KVNamespace
   STORAGE: R2Bucket

@@ -3,6 +3,7 @@
 
 import type {
   ActiveSigningKeySet,
+  FirstPartyLoginHost,
   HostedAuthPolicy,
   XidError,
   Result,
@@ -30,6 +31,7 @@ type Db = ReturnType<typeof drizzle<typeof schema>>
 
 type ResolveEnv = {
   DB: D1Database
+  XID_LOGIN_HOST?: FirstPartyLoginHost
 }
 
 export type LoginIdentifierKind = 'email' | 'username' | 'phone' | 'external_id'
@@ -78,7 +80,7 @@ export type IssuerTenantResolution =
       tenant: TenantContext
     }
 
-type InstanceRow = typeof schema.instances.$inferSelect
+type InstanceRow = typeof schema.instances.$inferSelect & { login?: FirstPartyLoginHost }
 type OrgRow = typeof schema.organizations.$inferSelect
 type InstanceSigningKeyRow = typeof schema.instanceSigningKeys.$inferSelect
 type CustomHostnameRow = typeof schema.customHostnames.$inferSelect
@@ -120,10 +122,38 @@ function instanceOriginForRequest(request: Request, instance: InstanceRow): stri
   return new URL(request.url).origin
 }
 
-// WebAuthn 隔离要求 rpId 为具体租户子域,禁止父域(见 webauthn rule)。多租户下同一组织无论从根域
-// 还是子域解析,rpId 都是 {slug}.{primary};根域上的 passkey 仪式由 Hosted UI 转到该子域完成。
+// 仅限运营方绑定的 HTTPS 同级主机，不允许父域、实例子域、通配符或任意外域。
+// 配置按请求绑定实例，不能由组织元数据、客户端或 Host 参数指定。
+function withLoginHost(instance: InstanceRow, env: ResolveEnv): InstanceRow {
+  const login = env.XID_LOGIN_HOST
+  if (
+    !login ||
+    instance.mode !== 'multi_tenant' ||
+    login.instanceId !== instance.id ||
+    typeof login.tenantId !== 'string' ||
+    !login.tenantId ||
+    typeof login.hostname !== 'string' ||
+    login.hostname === instance.primaryDomain
+  )
+    return instance
+  const suffix = instance.primaryDomain.slice(instance.primaryDomain.indexOf('.') + 1)
+  const [label, ...parent] = login.hostname.split('.')
+  if (
+    !instance.primaryDomain.includes('.') ||
+    !suffix.includes('.') ||
+    parent.join('.') !== suffix ||
+    !label ||
+    !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label) ||
+    login.hostname.length > 253
+  )
+    return instance
+  return { ...instance, login }
+}
+
+// 同一租户从 issuer、会话、应用或组织地址解析时，使用同一具体的 WebAuthn 主机。
 function rpIdFor(instance: InstanceRow, org: OrgRow): string {
   if (instance.mode === 'single_tenant') return instance.primaryDomain
+  if (instance.login?.tenantId === org.tenantId) return instance.login.hostname
   return `${org.slug}.${instance.primaryDomain}`
 }
 
@@ -267,6 +297,10 @@ async function buildContext(
     instanceId: instance.id,
     issuer: options.issuer ?? instanceIssuerFor(instance),
     rpId: options.rpId ?? rpIdFor(instance, org),
+    ...(instance.login?.tenantId === org.tenantId &&
+    (options.rpId === undefined || options.resolution?.unresolvedRoot)
+      ? { loginHost: instance.login.hostname }
+      : {}),
     ...(options.resolution === undefined ? {} : { resolution: options.resolution }),
     ...(options.hostedAuthOrigin === undefined
       ? {}
@@ -341,6 +375,13 @@ async function resolveMultiTenant(
   hostname: string,
   origin = instanceIssuerFor(instance),
 ): Promise<Result<TenantContext>> {
+  if (instance.login?.hostname === hostname) {
+    const result = await resolveOrgById(db, instance, instance.login.tenantId, {
+      hostedAuthOrigin: `https://${hostname}`,
+    })
+    if (!result.ok) return result
+    return { ok: true, value: { ...result.value, customHostname: hostname } }
+  }
   const suffix = `.${instance.primaryDomain}`
   const isRootDomain = isInstanceEntryHost(instance, hostname)
   const slug = isRootDomain
@@ -392,7 +433,17 @@ async function resolveOrgById(
     .select()
     .from(schema.organizations)
     .where(
-      and(eq(schema.organizations.instanceId, instance.id), eq(schema.organizations.id, orgId)),
+      and(
+        eq(schema.organizations.instanceId, instance.id),
+        eq(schema.organizations.id, orgId),
+        ...(instance.login?.tenantId === orgId
+          ? [
+              eq(schema.organizations.tenantId, orgId),
+              isNull(schema.organizations.parentOrgId),
+              isNull(schema.organizations.deletedAt),
+            ]
+          : []),
+      ),
     )
     .limit(1)
   const org = orgs[0]
@@ -564,6 +615,7 @@ async function defaultTenantContext(
 async function instanceForRequest(
   db: Db,
   request: Request,
+  env: ResolveEnv,
 ): Promise<
   Result<{ hostname: string; instance: InstanceRow; customHostname?: CustomHostnameRow }>
 > {
@@ -592,11 +644,21 @@ async function instanceForRequest(
   const instance = instanceRows[0]
   if (!instance) return err('tenant_not_found', 'No instance provisioned', 404)
   if (instance.status !== 'active') return err('tenant_suspended', 'Instance is suspended', 403)
+  const bound = withLoginHost(instance, env)
+  const pinned = env.XID_LOGIN_HOST?.hostname
+  if (pinned && pinned !== instance.primaryDomain) {
+    const url = new URL(request.url)
+    if (
+      (hostname === pinned || url.hostname === pinned) &&
+      (customHostname || bound.login?.hostname !== hostname || url.origin !== `https://${hostname}`)
+    )
+      return err('tenant_not_found', 'Invalid first-party login host', 404)
+  }
   return {
     ok: true,
     value: {
       hostname,
-      instance,
+      instance: bound,
       ...(customHostname === undefined ? {} : { customHostname }),
     },
   }
@@ -626,7 +688,7 @@ export async function resolveInstanceLogin(
   identifier: LoginIdentifier,
 ): Promise<Result<InstanceLoginResolution>> {
   const db = drizzle(env.DB, { schema })
-  const instanceResult = await instanceForRequest(db, request)
+  const instanceResult = await instanceForRequest(db, request, env)
   if (!instanceResult.ok) return instanceResult
 
   const { hostname, instance } = instanceResult.value
@@ -703,7 +765,7 @@ export async function resolveInstanceLoginCandidates(
   identifiers: readonly LoginIdentifier[],
 ): Promise<Result<InstanceLoginResolution>> {
   const db = drizzle(env.DB, { schema })
-  const instanceResult = await instanceForRequest(db, request)
+  const instanceResult = await instanceForRequest(db, request, env)
   if (!instanceResult.ok) return instanceResult
 
   const { hostname, instance } = instanceResult.value
@@ -791,7 +853,7 @@ export async function resolveTenantContextByIssuer(
   options: { tenantId?: string } = {},
 ): Promise<Result<IssuerTenantResolution>> {
   const db = drizzle(env.DB, { schema })
-  const instanceResult = await instanceForRequest(db, request)
+  const instanceResult = await instanceForRequest(db, request, env)
   if (!instanceResult.ok) return instanceResult
 
   const { hostname, instance } = instanceResult.value
@@ -826,7 +888,7 @@ export async function resolveTenantContextById(
   tenantId: string,
 ): Promise<Result<IssuerTenantResolution>> {
   const db = drizzle(env.DB, { schema })
-  const instanceResult = await instanceForRequest(db, request)
+  const instanceResult = await instanceForRequest(db, request, env)
   if (!instanceResult.ok) return instanceResult
 
   const { hostname, instance } = instanceResult.value
@@ -873,7 +935,7 @@ export async function resolveTenantContextByIdInInstance(
   const origin = instanceOriginForRequest(request, instance)
   const context = await resolveOrgById(
     db,
-    instance,
+    withLoginHost(instance, env),
     normalizedTenantId,
     rootResolvedContextOptions(instance, origin),
   )
@@ -891,7 +953,7 @@ export async function resolveTenantContextByApplicationClientId(
   if (!normalizedClientId) return err('tenant_not_found', 'Application client is required', 404)
 
   const db = drizzle(env.DB, { schema })
-  const instanceResult = await instanceForRequest(db, request)
+  const instanceResult = await instanceForRequest(db, request, env)
   if (!instanceResult.ok) return instanceResult
   const { instance } = instanceResult.value
 
@@ -904,6 +966,11 @@ export async function resolveTenantContextByApplicationClientId(
     return err('tenant_not_found', 'Application client is not active', 404)
   }
   const tenantId = applications[0].tenantId
+  if (
+    instance.login?.hostname === instanceResult.value.hostname &&
+    instance.login.tenantId !== tenantId
+  )
+    return err('tenant_not_found', 'Application does not belong to this login host', 404)
   const organizations = await db
     .select({ id: schema.organizations.id })
     .from(schema.organizations)
@@ -921,6 +988,9 @@ export async function resolveTenantContextByApplicationClientId(
     return err('tenant_not_found', 'Application Tenant is not active in this Instance', 404)
   }
 
+  if (instance.login?.hostname === instanceResult.value.hostname) {
+    return resolveMultiTenant(db, instance, instanceResult.value.hostname)
+  }
   return resolveOrgById(
     db,
     instance,
@@ -935,7 +1005,7 @@ export async function resolveTenantContextBySessionHash(
   refreshTokenHash: string,
 ): Promise<Result<IssuerTenantResolution>> {
   const db = drizzle(env.DB, { schema })
-  const instanceResult = await instanceForRequest(db, request)
+  const instanceResult = await instanceForRequest(db, request, env)
   if (!instanceResult.ok) return instanceResult
 
   const { hostname, instance, customHostname } = instanceResult.value
@@ -986,7 +1056,7 @@ export async function resolveTenantContextBySsoConnection(
   connectionId: string,
 ): Promise<Result<IssuerTenantResolution>> {
   const db = drizzle(env.DB, { schema })
-  const instanceResult = await instanceForRequest(db, request)
+  const instanceResult = await instanceForRequest(db, request, env)
   if (!instanceResult.ok) return instanceResult
 
   const { hostname, instance } = instanceResult.value
@@ -1023,7 +1093,7 @@ export async function resolveTenantContextBySamlServiceProvider(
   appId: string,
 ): Promise<Result<IssuerTenantResolution>> {
   const db = drizzle(env.DB, { schema })
-  const instanceResult = await instanceForRequest(db, request)
+  const instanceResult = await instanceForRequest(db, request, env)
   if (!instanceResult.ok) return instanceResult
 
   const { hostname, instance } = instanceResult.value
@@ -1057,7 +1127,7 @@ export async function resolveTenantContext(
   env: ResolveEnv,
 ): Promise<Result<TenantContext>> {
   const db = drizzle(env.DB, { schema })
-  const instanceResult = await instanceForRequest(db, request)
+  const instanceResult = await instanceForRequest(db, request, env)
   if (!instanceResult.ok) return instanceResult
   const { hostname, instance, customHostname } = instanceResult.value
   const origin = instanceOriginForRequest(request, instance)

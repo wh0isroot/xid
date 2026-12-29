@@ -425,6 +425,119 @@ describe('earlier passkeys on the organization host', () => {
   })
 })
 
+describe('first-party sibling handoff', () => {
+  const issuer = 'https://sso.example.test'
+  const loginHost = 'id.example.test'
+  const origin = `https://${loginHost}`
+  const account = { ...ACME_TENANT, issuer, rpId: loginHost, loginHost }
+  const resolved = { ...ACME_FROM_ROOT, issuer, rpId: loginHost, loginHost }
+  const entry = { ...ROOT_ENTRY, issuer, rpId: new URL(issuer).hostname, loginHost }
+
+  it('returns an enrollment session to the issuer exactly once', async () => {
+    const env = multiHostEnv()
+    vi.mocked(resolveTenantContextById).mockResolvedValue({
+      ok: true,
+      value: { status: 'resolved', tenant: resolved },
+    } as never)
+    const session = sessionWith('active')
+    const res = await hostApp(resolved, session).request(
+      `${issuer}/auth/passkey/register/options`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ continue: '/account/security' }),
+      },
+      env,
+      execCtx,
+    )
+    const { handoff } = (await res.json()) as { handoff: { url: string } }
+    expect(new URL(handoff.url).origin).toBe(origin)
+    const start = await followPrepare(env, {
+      prepareUrl: handoff.url,
+      target: account,
+      source: resolved,
+      session,
+    })
+    const received = await consume(env, {
+      tenant: account,
+      origin,
+      form: start.form,
+      cookie: start.state,
+    })
+    expect(received.headers.get('location')).toBe('/account/security?handoff_return=1')
+    const back = await hostApp(account, session).request(
+      `${origin}/auth/passkey/handoff/return?continue=/account/security`,
+      {},
+      env,
+      execCtx,
+    )
+    const end = await followPrepare(env, {
+      prepareUrl: back.headers.get('location')!,
+      target: entry,
+      source: account,
+      session,
+    })
+    const payload = { tenant: entry, origin: issuer, form: end.form, cookie: end.state }
+    expect((await consume(env, payload)).headers.get('location')).toBe('/account/security')
+    expect((await consume(env, payload)).headers.get('location')).toBe(HANDOFF_FAILED)
+  })
+
+  it('accepts an assertion only at the exact login origin and resumes the issuer authorization', async () => {
+    const env = multiHostEnv()
+    vi.mocked(resolveTenantContextByApplicationClientId).mockResolvedValue({
+      ok: true,
+      value: resolved,
+    })
+    vi.mocked(resolveTenantContextById).mockResolvedValue({
+      ok: true,
+      value: { status: 'resolved', tenant: resolved },
+    } as never)
+    const init = (body: Record<string, unknown>) => ({
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const challenge = await hostApp(entry).request(
+      issuer + '/auth/passkey/challenge',
+      init({ clientId: 'client_acme' }),
+      env,
+      execCtx,
+    )
+    const { ceremony } = (await challenge.json()) as { ceremony: { origin: string; state: string } }
+    expect(ceremony.origin).toBe(origin)
+    const verified = await hostApp(account).request(
+      origin + '/auth/passkey/verify',
+      init({
+        clientId: 'client_acme',
+        sessionId: 'challenge',
+        rawId: 'cred_1',
+        continue: AUTHORIZE,
+        handoffState: ceremony.state,
+        response: { clientDataJSON: 'cdj', authenticatorData: 'ad', signature: 'sig' },
+      }),
+      env,
+      execCtx,
+    )
+    expect(verifyAuthentication).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedRpId: loginHost,
+        expectedOrigins: [origin],
+        additionalRpIds: [],
+      }),
+    )
+    const { handoff } = (await verified.json()) as { handoff: HandoffForm }
+    expect(handoff.action).toBe(issuer + '/auth/passkey/handoff')
+    const returned = await consume(env, {
+      tenant: entry,
+      origin: issuer,
+      form: handoff,
+      cookie: ceremony.state,
+    })
+    expect(returned.status).toBe(303)
+    expect(returned.headers.get('location')).toBe(AUTHORIZE)
+  })
+})
+
 describe('root sessions handed to the organization host for passkey ceremonies', () => {
   it('moves a pending MFA session to the organization host without upgrading it', async () => {
     const env = multiHostEnv()

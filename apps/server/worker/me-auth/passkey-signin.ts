@@ -93,7 +93,12 @@ async function resolvePasskeyChallengeTenant(
   body: ChallengeBody,
 ): Promise<TenantVar> {
   const current = c.get('tenant')
-  if (!isInstanceEntryContext(current)) return current
+  if (!isInstanceEntryContext(current)) {
+    // 固定登录域在创建 challenge 前也校验租户和 client 归属，不能被表单切换组织。
+    if (current.loginHost)
+      return resolvePasskeyVerifyTenant(c, body.organizationId?.trim(), body.clientId?.trim())
+    return current
+  }
   const selectedOrganizationId = body.organizationId?.trim()
   if (body.clientId?.trim()) {
     return resolveEntryTenant(c, [], selectedOrganizationId, {

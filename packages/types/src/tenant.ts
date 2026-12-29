@@ -472,6 +472,8 @@ export type TenantContext = {
   instanceId?: string
   issuer: string
   rpId: string
+  // 已在本实例核对归属的第一方域名；不改变 issuer 或根域组织选择逻辑。
+  loginHost?: string
   customHostname?: string
   requiresPasskeyReregistration?: boolean
   resolution?: {

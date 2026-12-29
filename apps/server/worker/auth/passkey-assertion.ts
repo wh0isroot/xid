@@ -32,6 +32,7 @@ export type VerifiedPasskeyAssertion = {
 }
 
 export function webAuthnOrigins(tenant: TenantVar, requestOrigin: string): string[] {
+  if (tenant.loginHost) return [`https://${tenant.loginHost}`]
   return [
     ...new Set([
       tenant.issuer,
@@ -67,7 +68,12 @@ export async function verifyPasskeyAssertion(opts: {
 }): Promise<VerifiedPasskeyAssertion> {
   const { c, tenant, db, challengeKey, credentialId, response, userId } = opts
   // 仪式只在组织 rpId 主机进行;根域等其他主机不受理断言,也不消费 challenge。
-  if (new URL(c.req.url).hostname !== tenant.rpId) throw new AppError('invalid_request')
+  const url = new URL(c.req.url)
+  if (
+    url.hostname !== tenant.rpId ||
+    (tenant.loginHost && url.origin !== `https://${tenant.loginHost}`)
+  )
+    throw new AppError('invalid_request')
   const challengeVal = await consumeChallenge(c.env, challengeKey)
   if (!challengeVal) throw new AppError('challenge_invalid')
 

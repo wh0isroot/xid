@@ -278,6 +278,7 @@
     "crons": ["0 * * * *", "0 2 * * *"],
   },
   "vars": {
+    // 可选的同级登录域名由部署方通过 XID_LOGIN_HOST JSON 绑定，见 docs/deployment.md。
     "ENVIRONMENT": "production",
   },
   "env": {
