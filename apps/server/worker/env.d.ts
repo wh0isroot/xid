@@ -16,9 +16,11 @@ import type {
   PrivacyQueueMessage,
   ScimSyncQueueMessage,
   CloudflareForSaasEnv,
+  FirstPartyLoginHost,
 } from '@xid-kit/types'
 
 type WorkerBindings = {
+  XID_LOGIN_HOST?: FirstPartyLoginHost
   // D1 / KV / R2 / Email / Analytics
   DB: D1Database
   CACHE: KVNamespace

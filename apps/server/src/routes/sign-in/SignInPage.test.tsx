@@ -185,7 +185,7 @@ vi.mock('./useSignIn', () => ({
       ssoTarget: null,
       isLoading: false,
       passkeySupport: 'yes',
-      passkeyConditionalAvailable: true,
+      passkeyNeedsIdentifier: false,
       conditionalUiRunning: false,
       error: signInState.error,
       turnstileToken: null,
@@ -255,7 +255,7 @@ describe('SignInPage', () => {
     signInState.tenantSelection = { continueParam: null, redirect: null, authzRequestId: null }
   })
 
-  it('starts with one identifier field that offers passkeys through autofill', async () => {
+  it('shows the primary passkey action before the autofill field', async () => {
     authState.status = 'unauthenticated'
     signInState.enabledMethods = ['passkey', 'password']
 
@@ -264,7 +264,18 @@ describe('SignInPage', () => {
     expect(rendered.text).toContain('Sign in to Northwind')
     expect(rendered.html).toContain('autocomplete="email webauthn"')
     expect(rendered.html.match(/<input/g)).toHaveLength(1)
-    expect(rendered.text).not.toContain('Continue with a passkey')
+    expect(rendered.text).toContain('Continue with a passkey')
+    expect(rendered.html.indexOf('Continue with a passkey')).toBeLessThan(
+      rendered.html.indexOf('<input'),
+    )
+  })
+
+  it('does not require an identifier when passkey is the only method', async () => {
+    authState.status = 'unauthenticated'
+    signInState.enabledMethods = ['passkey']
+    const rendered = await renderPage()
+    expect(rendered.text).toContain('Continue with a passkey')
+    expect(rendered.html).not.toContain('<input')
   })
 
   it('names the organization in the create-account title for sign-up intent', async () => {

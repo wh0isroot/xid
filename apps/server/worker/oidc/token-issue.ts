@@ -20,7 +20,7 @@ import type { XidHonoEnv } from '../lib/types'
 import { logWorkerError } from '../lib/safe-log'
 import { buildRbacClaims } from '../rbac'
 import type { GrantContext } from '../rbac'
-import { isGrantEffective, refreshTtlSecOf, resolveAccessTtlSec } from './shared'
+import { isGrantEffective, idTokenSubject, refreshTtlSecOf, resolveAccessTtlSec } from './shared'
 import type { ActiveSigner, ClientRow } from './shared'
 
 // grant 间共享的 token 上下文(prelude 在 token.ts 装配后传入)。
@@ -461,7 +461,7 @@ export async function issueIdToken(
   const acr = normalizeIssuedAcr(input.acr)
   const claims = buildIdTokenClaims({
     ctx,
-    subject: { userId: input.userId },
+    subject: await idTokenSubject(tc.c, input.userId, input.scope),
     clientId: tc.clientId,
     authContext: {
       ...(input.nonce !== null ? { nonce: input.nonce } : {}),

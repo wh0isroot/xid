@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/deployment.md source-commit=working-tree source-blob=10b244eac6c523c7dc60889fa662455dddfbb71c -->
+<!-- xid-translation source=docs/deployment.md source-commit=working-tree source-blob=803e467b7d094643703cf69fe520f7bb116f22a0 -->
 
 > Translation of `docs/deployment.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/deployment.md`](../deployment.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -91,6 +91,31 @@ placeholder A record 可以指向 `192.0.2.0`,AAAA record 可以指向 `100::`,�
 会终止请求并返回 redirect。只有确认 `https://www.<your-domain>/` 可以解析后,才能把
 release preflight 标记为 PASS。这个要求来自 Cloudflare 文档中的 redirect 前置条件:
 `https://developers.cloudflare.com/workers/configuration/routing/custom-domains/#redirect-between-www-and-root-domain`。
+
+### First-party login host
+
+多租户部署可通过 Core Worker 的 JSON 变量 `XID_LOGIN_HOST` 为一个顶级组织指定登录主机。先绑定主机并确认证书有效，使用不可变的实例和组织 ID，真实值只保存在部署配置中。无需在 Cloudflare for SaaS 重复登记。
+
+假设签发方为 `https://sso.example.test`。如需使用运营方管理的同级域名，可按以下方式配置。
+
+```json
+{ "instanceId": "inst_example", "tenantId": "org_example", "hostname": "id.example.test" }
+```
+
+只有顶级组织 `default` 可以直接使用签发方主机。实例 ID、组织 ID、组织 slug 与主域名必须同时匹配。可用 `redirectFrom` 保留原同级主机上的页面链接。
+
+```json
+{
+  "instanceId": "inst_example",
+  "tenantId": "org_example",
+  "hostname": "sso.example.test",
+  "redirectFrom": "id.example.test"
+}
+```
+
+根域上未指定应用、组织或用户标识的通行密钥请求会选择 `default`。该组织可以继续使用在签发方登记的凭据。明确指定其他组织或其应用时，浏览器仍前往相应组织的主机。其他组织不能使用父域凭据，包括早期未记录 RP ID 的兼容入口。登录 Cookie 不能跨主机共享。
+
+启用前请确认子域均由可信运营方管理。浏览器允许子域请求父域凭据，服务端仅接受来自指定 HTTPS 来源的签名。检查各组织旧密钥的登记域，确保受影响的用户有可用的备用验证方式。换域需要重新登记通行密钥。签发方、应用、公钥及回调地址不变。回滚时恢复先前的 Worker 版本及绑定。
 
 ### Cloudflare for SaaS custom hostname readiness
 

@@ -23,6 +23,7 @@ export {
 export type { ApproverResolution, OrgUnitMemberRow, OrgUnitRow, OrgUnitScope } from './org-units'
 export {
   instanceIssuerFor,
+  resolveLoginRedirect,
   resolveTenantContext,
   resolveInstanceLogin,
   resolveInstanceLoginCandidates,

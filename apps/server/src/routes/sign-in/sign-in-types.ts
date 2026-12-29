@@ -56,7 +56,7 @@ export type SignInState = {
   ssoTarget: SsoTarget | null
   isLoading: boolean
   passkeySupport: PasskeySupport
-  passkeyConditionalAvailable: boolean
+  passkeyNeedsIdentifier: boolean
   conditionalUiRunning: boolean
   error: SignInErrorKey | null
   turnstileToken: string | null

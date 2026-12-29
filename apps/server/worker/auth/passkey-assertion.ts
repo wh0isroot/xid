@@ -32,6 +32,8 @@ export type VerifiedPasskeyAssertion = {
 }
 
 export function webAuthnOrigins(tenant: TenantVar, requestOrigin: string): string[] {
+  if (tenant.loginHost) return [`https://${tenant.loginHost}`]
+  if (tenant.issuerRpReserved) return [`https://${tenant.rpId}`]
   return [
     ...new Set([
       tenant.issuer,
@@ -66,8 +68,13 @@ export async function verifyPasskeyAssertion(opts: {
   userId?: string
 }): Promise<VerifiedPasskeyAssertion> {
   const { c, tenant, db, challengeKey, credentialId, response, userId } = opts
-  // 仪式只在组织 rpId 主机进行;根域等其他主机不受理断言,也不消费 challenge。
-  if (new URL(c.req.url).hostname !== tenant.rpId) throw new AppError('invalid_request')
+  // 仪式只在组织的 RP 主机进行。专用主机要求 HTTPS 且来源严格匹配。
+  const url = new URL(c.req.url)
+  if (
+    url.hostname !== tenant.rpId ||
+    ((tenant.loginHost || tenant.issuerRpReserved) && url.origin !== `https://${tenant.rpId}`)
+  )
+    throw new AppError('invalid_request')
   const challengeVal = await consumeChallenge(c.env, challengeKey)
   if (!challengeVal) throw new AppError('challenge_invalid')
 
@@ -90,6 +97,8 @@ export async function verifyPasskeyAssertion(opts: {
     storedCredential: credential ? buildStoredCredential(credential) : undefined,
   })
   if (!result.ok || !credential) throw new AppError('invalid_credentials')
+  if (tenant.issuerRpReserved && credential.rpId !== null && credential.rpId !== tenant.rpId)
+    throw new AppError('invalid_credentials')
   if (!userHandleMatches(response.userHandle, credential.userId)) {
     throw new AppError('invalid_credentials')
   }

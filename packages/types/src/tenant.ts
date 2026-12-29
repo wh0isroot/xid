@@ -472,6 +472,10 @@ export type TenantContext = {
   instanceId?: string
   issuer: string
   rpId: string
+  // 已在本实例核对归属的第一方域名；不改变 issuer 或根域组织选择逻辑。
+  loginHost?: string
+  // 签发方主机已专用于 default 时，其他组织不得请求或验证以它为 RP 的旧凭据。
+  issuerRpReserved?: boolean
   customHostname?: string
   requiresPasskeyReregistration?: boolean
   resolution?: {

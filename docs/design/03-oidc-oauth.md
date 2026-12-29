@@ -134,6 +134,12 @@ created and not extended by rotation). Both are configurable at the org and inst
 (token_policy, with idle bounds of 1-365 days and absolute bounds of 1-90 days). The
 `offline_access` scope governs issuance. M2M clients are never issued refresh tokens.
 
+### Verified email in ID tokens
+
+For every OIDC application, when the granted scope includes `email`, ID tokens include the active user's verified primary
+email and `email_verified: true`. Omit both claims for missing or unverified addresses. Check
+ownership and tenant at issuance, including refresh and hybrid flows. UserInfo remains unchanged.
+
 ### Custom claims
 
 Configured per client, sourced from user attributes or external metadata, and specified separately

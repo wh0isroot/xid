@@ -95,6 +95,43 @@ the Site Worker terminates the request and returns the redirect. Confirm
 Cloudflare redirect prerequisite documented at
 `https://developers.cloudflare.com/workers/configuration/routing/custom-domains/#redirect-between-www-and-root-domain`.
 
+### First-party login host
+
+A multi-tenant deployment can set the optional Core Worker JSON binding `XID_LOGIN_HOST` for one
+top-level organization. Bind the exact host to Core, verify HTTPS and supply the immutable instance
+and tenant IDs through deployment configuration. Keep real identifiers out of version control.
+No Cloudflare for SaaS registration is needed for this host.
+
+For an issuer at `https://sso.example.test`, an operator-managed sibling host can be selected as follows.
+
+```json
+{ "instanceId": "inst_example", "tenantId": "org_example", "hostname": "id.example.test" }
+```
+
+Only the top-level `default` organization can use the issuer itself. The instance ID, tenant ID,
+organization slug and primary hostname must all match. The optional `redirectFrom` setting preserves
+page links on an old sibling host.
+
+```json
+{
+  "instanceId": "inst_example",
+  "tenantId": "org_example",
+  "hostname": "sso.example.test",
+  "redirectFrom": "id.example.test"
+}
+```
+
+A discoverable passkey request at the issuer without an application, organization or identifier
+selects `default`. Its credentials registered at the issuer remain usable. Explicit requests for
+other organizations or their clients still use their own hosts. Other organizations lose the legacy
+parent-domain option for credentials with a null RP ID. Session cookies stay local to each host.
+
+Before opting in, ensure all subdomains are under trusted control. Browsers allow subdomains to
+request parent credentials. The server accepts signatures only from the exact HTTPS origin.
+Review existing RP IDs across tenants and arrange an alternative factor for affected accounts.
+Changing the credential host requires re-enrollment. Keep issuer, clients, keys and callbacks unchanged.
+Rollback restores the previous Worker version and bindings together.
+
 ### Cloudflare for SaaS custom hostname readiness
 
 Custom sign-in hostnames are optional. When enabled, Core creates and polls Cloudflare for SaaS

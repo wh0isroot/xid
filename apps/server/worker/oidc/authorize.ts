@@ -19,7 +19,7 @@ import type { Context, Hono } from 'hono'
 import * as v from 'valibot'
 import type { SessionData, XidHonoEnv } from '../lib/types'
 import { clientRequiresBba, clientRequiresFapi } from './client-policy'
-import { findClient, loadActiveSigner, resolveAccessTtlSec } from './shared'
+import { findClient, idTokenSubject, loadActiveSigner, resolveAccessTtlSec } from './shared'
 import type { ClientRow } from './shared'
 import {
   isJwtResponseMode,
@@ -331,7 +331,7 @@ async function issueHybridIdToken(
   const cHash = await leftHalfHash(input.code)
   const claims = buildIdTokenClaims({
     ctx,
-    subject: { userId: input.userId },
+    subject: await idTokenSubject(c, input.userId, input.req.scope),
     clientId: input.req.clientId,
     authContext: {
       ...(input.req.nonce !== undefined ? { nonce: input.req.nonce } : {}),

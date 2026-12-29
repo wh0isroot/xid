@@ -7,7 +7,7 @@ import type { VerifyKeySet } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { DEFAULT_TOKEN_POLICY } from '@xid-kit/types'
 import type { SigningAlg, TenantContext, TokenPolicy } from '@xid-kit/types'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import type { Context } from 'hono'
 import type { BaseIssue } from 'valibot'
 import { firstIssuePath } from '../lib/validate'
@@ -297,4 +297,24 @@ export async function handlePublicClientOptions(
     'access-control-max-age': '600',
     vary: 'Origin, Access-Control-Request-Method, Access-Control-Request-Headers',
   })
+}
+
+// Some relying parties use email as a login identifier without checking email_verified.
+export async function idTokenSubject(c: Context<XidHonoEnv>, userId: string, scope: string) {
+  const subject = { userId }
+  if (!scope.split(' ').includes('email')) return subject
+  const db = createTenantDb(c.env.DB, c.get('tenant'))
+  const user = await db.users.findOne(
+    and(
+      eq(schema.users.id, userId),
+      eq(schema.users.status, 'active'),
+      isNull(schema.users.deletedAt),
+    ),
+  )
+  if (!user?.primaryEmailId) return subject
+  const row = await db.userEmails.findOne(
+    and(eq(schema.userEmails.id, user.primaryEmailId), eq(schema.userEmails.userId, userId)),
+  )
+  if (!row?.verified || !row.email) return subject
+  return { userId, email: row.email, emailVerified: true }
 }

@@ -10,6 +10,7 @@ export function instancePrimaryHost(tenant: TenantVar): string {
 
 // 组织 rpId 是实例主域的子域时返回实例主域;单租户、自定义域或根域上下文返回 null。
 export function earlierPasskeyRpId(tenant: TenantVar): string | null {
+  if (tenant.issuerRpReserved) return null
   const primary = instancePrimaryHost(tenant)
   if (tenant.rpId === primary || !tenant.rpId.endsWith(`.${primary}`)) return null
   return primary
