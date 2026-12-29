@@ -1,6 +1,4 @@
-// 标识符优先的登录:第一步只收标识符(passkey 从 autofill 出现),提交后按已验证域名直跳企业 SSO、
-// 按根入口歧义选组织,否则进入第二步。失败统一模糊 key;发码与发链接成功不泄露联系方式是否存在。
-
+// 通行密钥可用时优先展示。其他方式先解析标识符与租户。
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearch } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
@@ -75,10 +73,6 @@ export function useSignIn(): [SignInState, SignInActions, TurnstileHandle] {
     return excludesFederatedEntry ? methods.filter((item) => item !== 'enterprise-sso') : methods
   }, [authConfig, excludesFederatedEntry, isSignUpFlow, search.intent])
   const identifierKind = identifierKindOf(identifier, authConfig.identifierMode)
-  const methods = useMemo(
-    () => secondStepMethods(enabledMethods, identifierKind),
-    [enabledMethods, identifierKind],
-  )
   const analyticsIntent = isSignUpFlow ? 'sign_up' : 'sign_in'
   const flowPayload = useCallback(
     (options: { withTurnstile: boolean }) =>
@@ -107,12 +101,13 @@ export function useSignIn(): [SignInState, SignInActions, TurnstileHandle] {
     setError,
   })
 
+  const passkeyNeedsIdentifier =
+    authConfig.passkeyEntry.identifierRequired && !selectedOrganizationId && !flowFields.clientId
   const passkey = usePasskeySignIn({
     api,
     enabled: enabledMethods.includes('passkey') && configSettled,
     conditionalEnabled: step === 'identifier',
-    identifierRequired:
-      authConfig.passkeyEntry.identifierRequired && !selectedOrganizationId && !flowFields.clientId,
+    identifierRequired: passkeyNeedsIdentifier,
     identifier,
     organizationId: selectedOrganizationId,
     flowFields,
@@ -123,6 +118,11 @@ export function useSignIn(): [SignInState, SignInActions, TurnstileHandle] {
       navigate(organizationSelectionPath(search, identifier), { replace: true }),
     onSuccess: (redirectUrl) => finishSignIn(redirectUrl, 'passkey'),
   })
+
+  const methods = useMemo(() => {
+    const available = secondStepMethods(enabledMethods, identifierKind)
+    return passkey.support === 'no' ? available.filter((m) => m !== 'passkey') : available
+  }, [enabledMethods, identifierKind, passkey.support])
 
   const otp = useOtpSend({
     otpSend: credentials.otpSend,
@@ -236,7 +236,7 @@ export function useSignIn(): [SignInState, SignInActions, TurnstileHandle] {
     ssoTarget: discovery.ssoTarget,
     isLoading,
     passkeySupport: passkey.support,
-    passkeyConditionalAvailable: passkey.conditionalAvailable,
+    passkeyNeedsIdentifier,
     conditionalUiRunning: passkey.conditionalRunning,
     error: passkey.error ?? error,
     turnstileToken,

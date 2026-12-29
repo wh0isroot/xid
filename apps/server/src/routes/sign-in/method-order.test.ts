@@ -48,24 +48,24 @@ describe('identifierKindOf', () => {
 describe('secondStepMethods', () => {
   it('orders codes ahead of the password and never offers enterprise SSO in the second step', () => {
     expect(secondStepMethods(ALL, 'email')).toEqual([
+      'passkey',
       'otp-email',
       'magic-link',
       'password',
-      'passkey',
     ])
   })
 
   it('offers only phone channels for a phone number', () => {
     expect(secondStepMethods(ALL, 'phone')).toEqual([
+      'passkey',
       'otp-whatsapp',
       'otp-sms',
       'password',
-      'passkey',
     ])
   })
 
   it('offers no code delivery for a username', () => {
-    expect(secondStepMethods(ALL, 'username')).toEqual(['password', 'passkey'])
+    expect(secondStepMethods(ALL, 'username')).toEqual(['passkey', 'password'])
   })
 
   it('drops methods the tenant has not enabled', () => {
@@ -77,8 +77,8 @@ describe('secondStepMethods', () => {
 })
 
 describe('defaultSecondStepMethod', () => {
-  it('defaults to the first code method when the browser has no history', () => {
-    expect(defaultSecondStepMethod(['otp-email', 'password', 'passkey'], null)).toBe('otp-email')
+  it('defaults to passkeys without browser history', () => {
+    expect(defaultSecondStepMethod(['otp-email', 'password', 'passkey'], null)).toBe('passkey')
   })
 
   it('prefers the method this browser used last when it is still offered', () => {
@@ -89,8 +89,8 @@ describe('defaultSecondStepMethod', () => {
     expect(defaultSecondStepMethod(['otp-email', 'password'], 'passkey')).toBe('otp-email')
   })
 
-  it('does not default to a passkey without browser history', () => {
-    expect(defaultSecondStepMethod(['passkey', 'password'], null)).toBe('password')
+  it('prefers passkeys even after a password login', () => {
+    expect(defaultSecondStepMethod(['passkey', 'password'], 'password')).toBe('passkey')
   })
 
   it('returns null when no method is offered', () => {

@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/01-authentication.md source-commit=working-tree source-blob=b6e7ed9e4418ea792a9925d39a069be94bd2b6bf -->
+<!-- xid-translation source=docs/design/01-authentication.md source-commit=working-tree source-blob=37fb62572b783b84052280f2ffe2b923df6a887c -->
 
 > Translation of `docs/design/01-authentication.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/01-authentication.md`](../../design/01-authentication.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -22,6 +22,7 @@ credential、不完整 profile 或缺失的必需 Membership。
 
 - Passkey 注册(navigator.credentials.create,发现式凭证)
 - Passkey 登录(navigator.credentials.get,无需用户名)
+- 浏览器支持通行密钥时，Hosted Auth 优先展示通行密钥。自动填充和上次使用的方式不改变优先级。仅在登录上下文需要时先要求输入账号。
 - Conditional UI / autofill(username 字段挂 `autocomplete="webauthn"`)
 - 多设备 passkey(平台同步:iCloud Keychain、Google Password Manager)
 - 跨平台漫游 authenticator(硬件密钥,FIDO2 roaming)

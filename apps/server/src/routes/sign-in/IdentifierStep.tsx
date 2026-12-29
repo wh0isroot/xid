@@ -1,6 +1,3 @@
-// 第一步:一个标识符输入框(autocomplete 带 webauthn,passkey 从 autofill 出现)+ Continue。
-// 浏览器不支持 Conditional UI 时才显示「Continue with a passkey」,与社交按钮同级。
-
 import { Trans, useLingui } from '@lingui/react/macro'
 import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
@@ -41,10 +38,10 @@ export function IdentifierStep(props: IdentifierStepProps): ReactNode {
   const placeholder = useIdentifierPlaceholder(prompt)
   const passkeyOffered = state.enabledMethods.includes('passkey')
   const earlierHost = state.authConfig.earlierPasskeyRpId ?? null
-  const showPasskeyButton =
-    passkeyOffered &&
-    state.passkeySupport === 'yes' &&
-    (!state.passkeyConditionalAvailable || state.authConfig.passkeyEntry.identifierRequired)
+  const directPasskey =
+    passkeyOffered && !ssoOnly && state.passkeySupport === 'yes' && !state.passkeyNeedsIdentifier
+  const showIdentifier =
+    !directPasskey || state.enabledMethods.some((method) => method !== 'passkey')
   // 自动填充只列当前 rpId 的 passkey,较早地址的 passkey 只能经这个按钮发起。
   const showEarlierPasskeyButton =
     passkeyOffered && state.passkeySupport === 'yes' && earlierHost !== null
@@ -74,49 +71,54 @@ export function IdentifierStep(props: IdentifierStepProps): ReactNode {
         }
       />
 
-      <form noValidate onSubmit={handleSubmit} {...stylex.props(hosted.form)}>
-        <Field label={ssoOnly ? <Trans>Work email</Trans> : <IdentifierLabel prompt={prompt} />}>
-          <Input
-            name="identifier"
-            type={ssoOnly ? 'email' : prompt.type}
-            inputSize="lg"
-            autoComplete={autoComplete}
-            autoCapitalize="none"
-            spellCheck={false}
-            placeholder={placeholder}
-            value={state.identifier}
-            onChange={(event) => actions.setIdentifier(event.target.value)}
-            autoFocus
-          />
-        </Field>
-        <SignInTurnstileSlot />
+      {directPasskey ? (
         <Button
-          type="submit"
           variant="accent"
           size="lg"
           fullWidth
-          isLoading={state.isLoading}
-          disabled={!state.configSettled || state.turnstileGate === 'needs_interaction'}
+          disabled={state.isLoading || !state.turnstileReady}
+          onClick={actions.triggerPasskeyButton}
         >
-          <Trans>Continue</Trans>
+          <Icon name="passkey" size={18} />
+          <Trans>Continue with a passkey</Trans>
         </Button>
-      </form>
+      ) : null}
+      {directPasskey && showIdentifier ? <Separator /> : null}
+      {showIdentifier ? (
+        <form noValidate onSubmit={handleSubmit} {...stylex.props(hosted.form)}>
+          <Field label={ssoOnly ? <Trans>Work email</Trans> : <IdentifierLabel prompt={prompt} />}>
+            <Input
+              name="identifier"
+              type={ssoOnly ? 'email' : prompt.type}
+              inputSize="lg"
+              autoComplete={autoComplete}
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder={placeholder}
+              value={state.identifier}
+              onChange={(event) => actions.setIdentifier(event.target.value)}
+              autoFocus={!directPasskey}
+            />
+          </Field>
+          <SignInTurnstileSlot />
+          <Button
+            type="submit"
+            variant={directPasskey ? 'secondary' : 'accent'}
+            size="lg"
+            fullWidth
+            isLoading={state.isLoading}
+            disabled={!state.configSettled || state.turnstileGate === 'needs_interaction'}
+          >
+            <Trans>Continue</Trans>
+          </Button>
+        </form>
+      ) : (
+        <SignInTurnstileSlot />
+      )}
 
-      {showPasskeyButton || showEarlierPasskeyButton || hasSocial ? (
+      {showEarlierPasskeyButton || hasSocial ? (
         <div {...stylex.props(hosted.group)}>
           <Separator />
-          {showPasskeyButton ? (
-            <Button
-              variant="secondary"
-              size="lg"
-              fullWidth
-              disabled={state.isLoading || !state.turnstileReady}
-              onClick={actions.triggerPasskeyButton}
-            >
-              <Icon name="passkey" size={18} />
-              <Trans>Continue with a passkey</Trans>
-            </Button>
-          ) : null}
           {showEarlierPasskeyButton ? (
             <Button
               variant="secondary"

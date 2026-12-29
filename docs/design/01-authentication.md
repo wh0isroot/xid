@@ -23,6 +23,7 @@ profile, or a missing required Membership.
 
 - Passkey registration (`navigator.credentials.create`, discoverable credentials)
 - Passkey sign-in (`navigator.credentials.get`, no username required)
+- Hosted Auth prioritizes passkeys on supported browsers even with autofill or a different last-used method. Only request an identifier first when the sign-in context requires it.
 - Conditional UI / autofill (the username field carries `autocomplete="webauthn"`)
 - Multi-device passkeys (platform sync via iCloud Keychain, Google Password Manager)
 - Cross-platform roaming authenticators (hardware keys, FIDO2 roaming)

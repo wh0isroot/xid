@@ -6,14 +6,14 @@ import type { SignInMethod } from './shared'
 
 export type IdentifierKind = 'email' | 'phone' | 'username'
 
-// OTP 优先于密码(租户同时开放时默认发码);passkey 只在上次用过时成为默认。
+// 用户可用通行密钥时优先展示，避免自动发送验证码。
 const SECOND_STEP_ORDER: readonly SignInMethod[] = [
+  'passkey',
   'otp-email',
   'otp-whatsapp',
   'otp-sms',
   'magic-link',
   'password',
-  'passkey',
 ]
 
 const METHODS_BY_KIND: Readonly<Record<IdentifierKind, ReadonlySet<SignInMethod>>> = {
@@ -49,8 +49,9 @@ export function defaultSecondStepMethod(
   methods: readonly SignInMethod[],
   lastUsed: SignInMethod | null,
 ): SignInMethod | null {
+  if (methods.includes('passkey')) return 'passkey'
   if (lastUsed && methods.includes(lastUsed)) return lastUsed
-  return methods.find((method) => method !== 'passkey') ?? methods[0] ?? null
+  return methods[0] ?? null
 }
 
 export const LAST_AUTH_METHOD_KEY = 'xid.lastAuthMethod'
