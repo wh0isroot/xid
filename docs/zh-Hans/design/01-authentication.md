@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/01-authentication.md source-commit=working-tree source-blob=5914a2c869857fcef614423de2818da52e4ef269 -->
+<!-- xid-translation source=docs/design/01-authentication.md source-commit=working-tree source-blob=f52286f55fda609b3b47b0cda3bec82736ecc930 -->
 
 > Translation of `docs/design/01-authentication.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/01-authentication.md`](../../design/01-authentication.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。

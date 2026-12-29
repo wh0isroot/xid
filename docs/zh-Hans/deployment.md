@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/deployment.md source-commit=working-tree source-blob=10b244eac6c523c7dc60889fa662455dddfbb71c -->
+<!-- xid-translation source=docs/deployment.md source-commit=working-tree source-blob=caca4a4cc877111557725099caa654e4347b15dd -->
 
 > Translation of `docs/deployment.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/deployment.md`](../deployment.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
